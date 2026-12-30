@@ -34,9 +34,9 @@ class Calibration:
     def _ask(self):
         self.asked = True
         done = len(self.samples)
-        target = self.labels[self.targets[done]]
-        self.host.message(f"{done + 1}/6 「{target}」を選んでください。1回押し、"
-                          f"「{target}」が光ったらもう1回押します")
+        target = self.targets[done]
+        self.host.message(f"{done + 1}/6 「{self.labels[target]}」を選んでください。1回押し、"
+                          "このアイコンが光ったらもう1回押します", icon=target)
 
     def _fail(self, reason):
         self.failures += 1

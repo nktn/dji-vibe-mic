@@ -98,9 +98,9 @@ class Host:
         self.menu = False
         self.screen.send(hide=True)
 
-    def message(self, text, ms=0):
+    def message(self, text, ms=0, icon=None):
         self.menu = False
-        self.screen.send(message=text, ms=ms)
+        self.screen.send(message=text, ms=ms, icon=icon)
 
     def perform(self, action, focus):
         if action in (SEND, UNDO) and not self.config.calibrated:

@@ -112,7 +112,7 @@ class FakeHost:
     def show(self, start, timing): self.menu = True
     def select(self, action): self.selected = action
     def hide(self): self.menu = False
-    def message(self, text, ms=0): self.menu = False; self.texts.append(text)
+    def message(self, text, ms=0, icon=None): self.menu = False; self.texts.append(text)
     def perform(self, action, focus): self.done.append((action, focus))
 
 
