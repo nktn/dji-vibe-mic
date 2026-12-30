@@ -1,0 +1,13 @@
+[Unit]
+Description=DJI Mic Mini button and microphone
+PartOf=graphical-session.target
+After=graphical-session.target pipewire-pulse.service
+
+[Service]
+WorkingDirectory=%h/.local/share/dji-vibe-mic
+ExecStart=/usr/bin/python3 -m dji_vibe_mic
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
