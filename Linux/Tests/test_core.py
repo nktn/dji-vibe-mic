@@ -358,7 +358,7 @@ class RestTest(unittest.TestCase):
             config.save_delay(320)
             self.assertEqual((config.calibrated, config.timing.delay), (True, 320))
             self.assertNotIn('"A"', state.read_text())
-            config.address = "B"  # 別のマイクの校正は使わない
+            config.address = "B"  # 別のマイクの調整は使わない
             self.assertFalse(config.calibrated)
             config.address = "A"
             config.create()

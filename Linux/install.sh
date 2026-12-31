@@ -61,7 +61,7 @@ if [[ ${1:-} == "remove" ]]; then
   fi
   rmdir "$app" 2>/dev/null || true
   reload
-  echo "削除しました。設定 ($config/dji-vibe-mic) と校正 (~/.local/state/dji-vibe-mic) は残しています。"
+  echo "削除しました。設定 ($config/dji-vibe-mic) と調整 (~/.local/state/dji-vibe-mic) は残しています。"
   exit
 elif (($#)); then
   echo "使い方: ./install.sh [remove]" >&2
@@ -120,5 +120,5 @@ reload
 systemctl --user enable dji-vibe-mic.service
 systemctl --user restart dji-vibe-mic.service
 enable_plugin || echo "Omarchy のシェルに追加できませんでした。ログイン後に omarchy plugin enable nktn.dji-vibe-mic を実行してください。"
-echo "導入しました。マイクを Bluetooth で接続し、ボタンを 1 回押すと校正が始まります。"
+echo "導入しました。マイクを Bluetooth で接続し、ボタンを 1 回押すと調整が始まります。"
 echo "状態と操作は、バーのマイクのアイコンか、Omarchy メニューの Setup > DJI Mic にあります。"

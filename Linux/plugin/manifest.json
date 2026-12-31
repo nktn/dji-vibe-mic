@@ -4,7 +4,7 @@
   "name": "DJI Vibe Mic",
   "version": "1.0.0",
   "author": "nktn",
-  "description": "DJI マイクのボタンで音声入力、送信、取り消しを選ぶ画面と、バーの表示。",
+  "description": "DJI マイクのボタンで音声入力、送信、取り消しを選ぶ選択バーと、バーの表示。",
   "kinds": ["service", "bar-widget"],
   "entryPoints": {
     "service": "Service.qml",

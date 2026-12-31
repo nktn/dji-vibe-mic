@@ -142,10 +142,10 @@ def perform(action, focus, keys):
         return None
     assert action in (SEND, UNDO)
     if not focus:
-        return "送り先のウィンドウを確認できません"
+        return "ウインドウ未確認"
     if menu_open():
         return "メニューやパネルを閉じてください"
     if focused_window() != focus:
-        return "ウィンドウが変わったため中止しました"
+        return "ウインドウが変わったため中止しました"
     run(*key_command(action, focus[1], keys))
     return None

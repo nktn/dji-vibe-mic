@@ -1,4 +1,4 @@
-"""設定ファイル (config.toml) と、校正などの記録。"""
+"""設定ファイル (config.toml) と、調整などの記録。"""
 import hashlib
 import json
 import os
@@ -59,21 +59,22 @@ def validate(data):
 TEMPLATE = """\
 # DJI Vibe Mic の設定。保存すると、すぐに反映します。
 
-# true にすると選択画面を出さず、1 回押すと音声入力を開始、もう 1 回で停止します。
+# 音声入力のみ。true にすると選択バーを出さず、1 回押して開始、もう 1 回で終了します。
 dictation_only = false
 
-# 光る順番。dictate (音声入力)、send (送信)、undo (取り消し) を 1 つずつ書きます。
+# アクションの順序。dictate (音声入力)、send (送信)、undo (取り消し) を 1 つずつ書きます。
 order = ["dictate", "send", "undo"]
 
-# 1 つが光る長さ。fast、normal、relaxed。変えたら校正し直してください。
+# 1 拍の長さ。fast (速い)、normal (標準)、relaxed (遅い)。変えたら調整し直してください。
 pace = "normal"
 
 # マイクの音量を上げる量 (dB)。大きい音は割れないよう抑えます。
 gain_db = 6
 
-# 使うマイクのアドレス。空なら自動。dji-vibe-mic devices で調べられます。
+# 使う送信機のアドレス。空なら自動選択。dji-vibe-mic devices で調べられます。
 transmitter = ""
 
+# ショートカット
 [keys]
 send = "Return"
 undo = "ctrl+z"
@@ -87,7 +88,7 @@ class Config:
         self.path, self.state = path, state
         self.values, self.error, self._seen = validate({}), "", None
         self.reload()
-        self.address = None  # 接続中のマイク。校正はマイクごとに覚える。
+        self.address = None  # 接続中のマイク。調整はマイクごとに覚える。
 
     def _stamp(self):
         try:

@@ -2,7 +2,7 @@
 
 前半 3 回で補正値を求め、後半 3 回はその値を使った本番と同じ判定で確かめる。
 最後に 1 回だけ押し、何も選ばれないことを確かめる。1 つでも外れたら保存しない。
-校正中はキー入力も Voxtype の操作もしない。
+調整中はキー入力も Voxtype の操作もしない。
 """
 from dataclasses import replace
 
@@ -25,7 +25,7 @@ class Calibration:
         self.previous = self.quiet = self.start = self.press = None
         self.asked_at, self.reason = None, ""
         self.verifier = self.recognized = None
-        self.host.message("校正の準備をしています。ボタンから手を離してください")
+        self.host.message("準備中。ボタンから手を離してください")
 
     def reset(self):
         """通信が途切れたら、測り直さずに終える。"""
@@ -40,10 +40,10 @@ class Calibration:
         self.asked_at = arrived
         step, target = f"{self.round + 1}/7", self.targets[self.round]
         if target:
-            self.host.message(f"{step} 「{self.labels[target]}」を選んでください。1回押し、"
-                              "このアイコンが光ったらもう1回押します", icon=target)
+            self.host.message(f"{step} 「{self.labels[target]}」を選択してください。ペアリングボタンを一度押し、"
+                              "このアイコンが光ったらもう一度押します", icon=target)
         else:
-            self.host.message(f"{step} 1回だけ押して、選択画面が消えるまで待ってください")
+            self.host.message(f"{step} 表示だけで、選択しないでください。一度押し、バーが消えるのを待ちます")
 
     def _fits(self, times, target):
         low, high = self.timing.window(target)
@@ -110,7 +110,7 @@ class Calibration:
                 self.delay = max(0, sorted(offsets)[1])
                 if self.delay > MAX_DELAY or not all(
                         self._fits(sample, t) for sample, t in zip(self.samples, self.targets)):
-                    self._stop("押すタイミングがそろいませんでした")
+                    self._stop("タイミングを確認できませんでした")
                     return
                 self.timing = replace(self.timing, delay=self.delay)
                 self.verifier = RadioClicks(self.timing)

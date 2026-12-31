@@ -7,7 +7,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Beat.js" as Beat
 
-// 常駐プログラムとつながり、選択画面を出す。バーのウィジェットは、ここの status を読む。
+// 常駐プログラムとつながり、選択バーを出す。バーのウィジェットは、ここの status を読む。
 // 色、枠線、角の形、文字は Omarchy のテーマに従う。
 Item {
   id: root

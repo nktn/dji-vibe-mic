@@ -57,7 +57,7 @@ hyprland()
 
 
 def shell(statuses):
-    """Omarchy シェルのプラグインの代わり。選択画面を出した、消したと答える。"""
+    """Omarchy シェルのプラグインの代わり。選択バーを出した、消したと答える。"""
     client = socket.socket(socket.AF_UNIX)
     client.connect(str(control.PATH))
     client.sendall(b'{"command": "watch"}\n')
@@ -160,6 +160,7 @@ class ServiceTest(unittest.TestCase):
             steps(SimpleNamespace(**locals()))
         finally:
             service.stop()
+            server.shutdown(socket.SHUT_RDWR)  # 待ち受け中の accept も終わらせる
             server.close()
             for ends in links:
                 ends[0].close()
@@ -172,11 +173,11 @@ class ServiceTest(unittest.TestCase):
             ask, config, service = s.ask, s.config, s.service
             play("0" * 11)
             self.assertEqual(ask("status")["state"], "uncalibrated")
-            # 初めて押すと、何も実行せずに校正が始まる。
+            # 初めて押すと、何も実行せずに調整が始まる。
             play("1000")
             self.assertEqual(ask("status")["state"], "calibrating")
             ask("cancel")
-            # 校正前は、試し押しだけができる。
+            # 調整前は、試し押しだけができる。
             ask("practice", on=True)
             play("0" * 11)
             choose(SEND)
@@ -224,7 +225,7 @@ class ServiceTest(unittest.TestCase):
             # 音が届くかのテストは、文字を入力せずに取り消す。
             ask("test")
             play("0" * 11)
-            self.assertEqual(ask("status")["last"], "音声入力のテスト: 成功")
+            self.assertEqual(ask("status")["last"], "音声入力をテスト: 成功")
             self.assertEqual(calls(), ["voxtype record start", "voxtype record cancel"])
             # 音声入力のみのモードでは、1 回押すだけで始まり、もう 1 回で止まる。
             path = ROOT / "config.toml"

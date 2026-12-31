@@ -1,4 +1,4 @@
-// 選択画面の枠の動き。元アプリの Beat.swift の BeatHighlight.sample を移植したもの。
+// 選択バーの枠の動き。元アプリの Beat.swift の BeatHighlight.sample を移植したもの。
 
 function ease(u) {
   return u * u * (3 - 2 * u)

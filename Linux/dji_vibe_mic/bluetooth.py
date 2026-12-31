@@ -50,7 +50,7 @@ def choose(connected, preferred, pinned):
         wanted = preferred or pinned
         return wanted if wanted in connected else None
     if len(connected) > 1:
-        raise OSError("DJI のマイクが複数接続されています。設定で使う 1 台を選んでください")
+        raise OSError("送信機を選択: DJI のマイクが複数接続されています。設定ファイルで 1 台を選んでください")
     return connected[0] if connected else None
 
 

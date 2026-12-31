@@ -3,11 +3,11 @@
 run                常駐する（通常は systemd が起動する）
 status             状態を表示する
 devices            接続できるマイクとアドレスを表示する
-pause / resume / toggle-pause   ボタンの監視を止める、再開する、切り替える
-practice           試し押しを始める、終える。キーは送らない
-calibrate / cancel / reset-calibration   校正する、やめる、消す
-test               Voxtype と音声のつながりを確かめる
-reconnect          つなぎ直す
+pause / resume / toggle-pause   待ち受けを一時停止、開始、切り替える
+practice           試し押しを開始、完了する。キーは送らない
+calibrate / cancel / reset-calibration   調整、キャンセル、クリアする
+test               音声入力をテストする
+reconnect          再接続する
 """
 import argparse
 import signal
@@ -27,12 +27,12 @@ def describe(status):
     delay, battery = status["delay"], status["battery"]
     return "\n".join([
         f"状態: {status['text']}",
-        f"マイク: {status['device'] or '未接続'}" + (f" / 電池 {battery}%" if battery is not None else ""),
-        f"仮想マイク: {'録音中' if status['reading'] else '使えます' if status['microphone'] else '使えません'}",
-        f"選択画面: {'使えます' if status['shell'] else 'Omarchy シェルにつながっていません'}",
-        f"校正: {'済み (' + str(delay) + ' ms)' if delay is not None else 'なし'}",
-        f"最後の操作: {status['last']}",
-        f"中止 {status['withheld']} / 再接続 {status['reconnects']} / 信号の途切れ {status['gaps']}"
+        f"マイク: {status['device'] or '未接続'}" + (f" / バッテリー {battery}%" if battery is not None else ""),
+        f"仮想マイク: {'使用中' if status['reading'] else '未使用' if status['microphone'] else '利用不可'}",
+        f"選択バー: {'使えます' if status['shell'] else 'Omarchy シェルにつながっていません'}",
+        f"調整: {'調整済み (' + str(delay) + ' ms)' if delay is not None else '要調整'}",
+        f"直近の確定操作: {status['last']}",
+        f"中止 {status['withheld']} / 再接続回数 {status['reconnects']} / ボタン信号の途切れ {status['gaps']}"
         f" / 音声エラー {status['audio_errors']}",
     ] + ([f"注意: {status['warning']}"] if status["warning"] else []))
 
@@ -79,7 +79,7 @@ def main():
             while time.monotonic() < deadline:
                 time.sleep(0.3)
                 last = control.ask("status")["last"]
-                if last.startswith("音声入力のテスト"):
+                if last.startswith("音声入力をテスト"):
                     return print(last)
             sys.exit("テストが終わりません")
     except (OSError, ValueError, subprocess.SubprocessError):

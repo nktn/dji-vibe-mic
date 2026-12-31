@@ -33,15 +33,15 @@ Panel {
   readonly property var rows: !status ? [
     { glyph: "󰐊", label: "起動する", run: "systemctl --user start dji-vibe-mic" }
   ] : [
-    { glyph: "󰝁", label: status.practicing ? "試し押しを終える" : "試し押し", hint: "キーを送らずに、押すタイミングを確かめる",
+    { glyph: "󰝁", label: status.practicing ? "試し押しを完了" : "試し押し", hint: "キーを送らずに、押すタイミングを確かめる",
       ask: "practice", off: !linked },
     status.state === "calibrating"
-      ? { glyph: "󰜺", label: "校正をやめる", hint: "画面の案内に沿って操作しています", ask: "cancel" }
-      : { glyph: "󰓾", label: "校正", hint: status.dictation_only ? "音声入力のみのモードでは不要です"
-            : status.delay === null ? "まだ校正していません" : "済み（遅れ " + status.delay + " ms）",
+      ? { glyph: "󰜺", label: "調整をキャンセル", hint: "画面の案内に沿って操作しています", ask: "cancel" }
+      : { glyph: "󰓾", label: status.delay === null ? "調整" : "再調整", hint: status.dictation_only ? "調整不要（音声入力のみ）"
+            : status.delay === null ? "要調整" : "調整済み（遅れ " + status.delay + " ms）",
           ask: "calibrate", off: !linked || status.dictation_only },
     { glyph: "󰙨", label: "音声入力をテスト", hint: "Voxtype まで声が届くか確かめる", ask: "test", off: !linked },
-    { glyph: "󰑐", label: "つなぎ直す", ask: "reconnect" },
+    { glyph: "󰑐", label: "再接続", ask: "reconnect" },
     { glyph: "󰆏", label: "診断情報をコピー", run: "$HOME/.local/bin/dji-vibe-mic status | wl-copy" },
     { glyph: "󰒓", label: "設定ファイルを開く", run: "omarchy-launch-editor \"${XDG_CONFIG_HOME:-$HOME/.config}/dji-vibe-mic/config.toml\"" }
   ]
@@ -181,7 +181,7 @@ Panel {
           width: parent.width
           textFormat: Text.PlainText
           elide: Text.ElideRight
-          text: root.status ? "最後の操作: " + root.status.last : ""
+          text: root.status ? "直近の確定操作: " + root.status.last : ""
           color: root.dim
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall

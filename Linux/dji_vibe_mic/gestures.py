@@ -1,7 +1,7 @@
 """ボタンの押し方から操作を決める。
 
 Gestures.swift と Interaction.swift の Bluetooth 部分の移植。
-1 回目の押下は選択画面を開くだけで、2 回目の押下、離した報告、続く待機の報告が
+1 回目の押下は選択バーを開くだけで、2 回目の押下、離した報告、続く待機の報告が
 そろって初めて操作が決まる。少しでもあいまいなら、何も実行しない。
 """
 from dataclasses import dataclass

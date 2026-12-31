@@ -90,7 +90,7 @@ class Service:
         self.practice_until = self.reload_at = 0.0
         self.connected = False
         self.known, self.pinned, self.rejected = [], None, None
-        self.link, self.last = "マイクの接続を待っています", "まだありません"
+        self.link, self.last = "未接続", "未実行"
         self.name = ""
         self.reconnects = self.gaps = self.withheld = 0
         self.warning = ""
@@ -126,7 +126,7 @@ class Service:
 
     def show(self, start, timing):
         if self.needs_calibration() and not self.practicing and not self.calibration:
-            # 初回は、ボタンを 1 回押すと校正の案内を開く。この押下は数えない。
+            # 初回は、ボタンを 1 回押すと調整の案内を開く。この押下は数えない。
             self.orders.put({"command": "calibrate"})
             return
         self.menu = True
@@ -148,20 +148,20 @@ class Service:
         if self.practicing:
             if action in (DICTATE, "stop"):
                 self.practice_listening = action == DICTATE
-            text = {"stop": "音声入力を停止", DICTATE: "音声入力を開始（もう1回押すと停止）"}.get(
+            text = {"stop": "音声入力を終了", DICTATE: "音声入力を開始（1回押して終了）"}.get(
                 action, LABELS.get(action))
-            self.last = f"試し押し: {LABELS.get(action, '停止')}"
+            self.last = f"試し押し: {LABELS.get(action, '終了')}"
             self.message(f"試し押し: {text}", 1500, icon=DICTATE if action == "stop" else action)
             return
         if action == DICTATE and not (self.decoder and self.microphone.ready):
-            self.withhold(action, "音声の準備ができていません")
+            self.withhold(action, "音声準備中")
             return
         self.running = True
         self.jobs.put((action, focus, now()))
 
     def withhold(self, action, reason):
         self.withheld += 1
-        self.last = f"{LABELS.get(action, '停止')}: {reason}"
+        self.last = f"{LABELS.get(action, '終了')}: {reason}"
         log(self.last)
         self.message(reason, 1800)
 
@@ -171,7 +171,7 @@ class Service:
             action, focus, asked = self.jobs.get()
             try:
                 if action in (SEND, UNDO) and now() - asked > 170:
-                    reason = "時間が経ったため中止しました"
+                    reason = "操作が時間切れ"
                 else:
                     reason = desktop.perform(action, focus, self.config.keys)
             except (OSError, subprocess.SubprocessError) as error:
@@ -180,7 +180,7 @@ class Service:
             if reason:
                 self.withhold(action, reason)
             else:
-                self.last = f"{LABELS.get(action, '停止')}: 実行"
+                self.last = f"{LABELS.get(action, '終了')}: 実行"
                 log(self.last)
             self.running = False
 
@@ -254,9 +254,9 @@ class Service:
             self._practice(order.get("on", not self.practicing))
         elif command == "calibrate":
             if config.dictation_only:
-                raise ValueError("音声入力のみのモードでは校正は不要です")
+                raise ValueError("音声入力のみでは調整不要です")
             if not self.connected:
-                raise ValueError("先にマイクを接続してください")
+                raise ValueError("先に送信機を接続してください")
             self._practice(False)
             self.interaction.reset()
             self.calibration = Calibration(self, config.timing, now, LABELS)
@@ -283,7 +283,7 @@ class Service:
         self.practicing, self.practice_listening = on, False
         self.practice_until = time.monotonic() + PRACTICE_LIMIT
         self.interaction.reset()
-        self.message("試し押しを始めました。キーは送りません" if on else "試し押しを終えました", 1800)
+        self.message("試し押しを開始しました。キーは送信しません" if on else "試し押しを完了しました", 1800)
 
     def _rebuild(self):
         self.interaction = Interaction(self, self.config.timing, now)
@@ -291,9 +291,9 @@ class Service:
     def run_test(self):
         """実際に録音を始め、Voxtype が仮想マイクを読み、音が届くかを確かめる。文字は入力しない。"""
         if desktop.dictation_state() != "idle" or self.running or self.test or self.calibration:
-            return {"error": "音声入力か校正が終わってから試してください"}
+            return {"error": "音声入力か調整が終わってから試してください"}
         if not self.connected or not self.microphone.ready or not self.decoder:
-            return {"error": "マイクか音声の準備ができていません"}
+            return {"error": "マイクか音声準備中"}
         self.test = result = {"started": False, "reading": False, "signal": False}
         self.last = "テスト中です。マイクに話しかけてください"
         self.message(self.last)
@@ -328,7 +328,7 @@ class Service:
             steps = (("started", "Voxtype の録音開始"), ("reading", "仮想マイクの読み取り"),
                      ("signal", "音の検出"))
             missing = next((text for key, text in steps if not result[key]), None)
-            self.last = f"音声入力のテスト: {f'{missing}を確認できません' if missing else '成功'}"
+            self.last = f"音声入力をテスト: {f'{missing}を確認できません' if missing else '成功'}"
             log(self.last)
             self.message(self.last, 3000)
             self.test = None
@@ -337,14 +337,14 @@ class Service:
         if self.config.paused:
             return "paused", "一時停止中"
         if self.calibration:
-            return "calibrating", "校正中"
+            return "calibrating", "調整中"
         if not self.connected:
             return "waiting", self.link
         if self.practicing:
             return "practice", "試し押し中"
         if self.needs_calibration():
-            return "uncalibrated", "校正が必要です"
-        return "ready", "使えます"
+            return "uncalibrated", "要調整"
+        return "ready", "接続済み"
 
     def status(self):
         config = self.config
@@ -390,16 +390,16 @@ class Service:
         self.calibration = None
         if session.result:
             self.config.save_delay(session.delay)
-            self.last = f"校正しました ({session.delay} ms)"
-            self.message("校正しました。ボタンを使えます", 2500)
+            self.last = f"調整完了 ({session.delay} ms)"
+            self.message("調整完了", 2500)
         else:
-            self.last = f"校正を中止: {session.reason}"
-            self.message(f"{session.reason}。設定は変えていません", 3500)
+            self.last = f"調整を中止: {session.reason}"
+            self.message(f"{session.reason}。設定は変更されていません", 3500)
         log(self.last)
         self._rebuild()
 
     def interrupt(self):
-        """進行中の選択を捨てる。校正中なら、校正も終える。"""
+        """進行中の選択を捨てる。調整中なら、調整も終える。"""
         if self.calibration:
             self.calibration.reset()
             self._finish_calibration()
@@ -466,8 +466,8 @@ class Service:
             try:
                 address = self.find()
                 if not address:
-                    self.link = ("マイクの接続を待っています" if bluetooth.powered()
-                                 else "Bluetooth がオフです。オンにすると自動でつなぎます")
+                    self.link = ("未接続" if bluetooth.powered()
+                                 else "Bluetooth がオフです。オンにすると自動的に再接続します")
                     attempt = min(attempt, 3)
                 elif address != self.rejected:
                     sock = self.connect(address)
@@ -502,14 +502,14 @@ class Service:
         self.interrupt()
         self.connected = False
         self.recent = b""
-        self.link = reason or "接続し直しています"
+        self.link = reason or "再接続中…"
         if reason:
             self.reconnects += 1
         if self.received:
             return (0 if time.monotonic() - began > 30 else attempt), 0
         silent_connections += 1
         if reason and silent_connections >= NO_REPORTS_LIMIT and self.name not in bluetooth.CONFIRMED:
-            self.link, self.rejected = "対応するボタンの信号が届きません", address
+            self.link, self.rejected = "対応するボタンデータを受信できません", address
             silent_connections = 0
         return attempt, silent_connections
 
