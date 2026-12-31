@@ -1,6 +1,7 @@
 """Voxtype、Hyprland、キー入力とのやりとり。"""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 from .gestures import DICTATE, SEND, UNDO
 
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+APP_ID = "io.github.nktn.dji-vibe-mic"
 TERMINALS = ("ghostty", "alacritty", "kitty", "foot", "wezterm", "xterm", "konsole", "terminal")
 
 
@@ -32,15 +34,32 @@ def dictation_state():
 
 
 def dictation(command):
+    """start、stop、cancel。start と stop は Omarchy の処理があればそちらに任せる。"""
     adapter = "omarchy-dictation-voxtype"
-    if shutil.which(adapter):
+    if command != "cancel" and shutil.which(adapter):
         run(adapter, command)
     else:
         run("voxtype", "record", command)
 
 
-def focused_window():
-    """(ウィンドウ ID, 種類) を返す。確認できなければ None。"""
+def voxtype_reads(source):
+    """Voxtype が、指定した入力から録音しているか。"""
+    index = next((line.split("\t")[0] for line in run("pactl", "list", "short", "sources").splitlines()
+                  if line.split("\t")[1] == source), None)
+    if index is None:
+        return False
+    for block in run("env", "LC_ALL=C", "pactl", "list", "source-outputs").split("\n\n"):
+        if re.search(rf"^\s*Source: {index}$", block, re.M) and "voxtype" in block.lower():
+            return True
+    return False
+
+
+def card_visible(address):
+    """マイクが通常の Bluetooth 音声機器としても見えているか。"""
+    return "bluez_card." + address.replace(":", "_") in run("pactl", "list", "short", "cards")
+
+
+def hyprland(request):
     signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
     if not signature:
         return None
@@ -48,14 +67,39 @@ def focused_window():
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(0.1)
             s.connect(str(RUNTIME / "hypr" / signature / ".socket.sock"))
-            s.sendall(b"j/activewindow")
+            s.sendall(b"j/" + request.encode())
             reply = b""
             while chunk := s.recv(8192):
                 reply += chunk
-        window = json.loads(reply)
-        return window["address"], window.get("class", "")
-    except (OSError, ValueError, KeyError, TypeError):
+        return json.loads(reply)
+    except (OSError, ValueError):
         return None
+
+
+def focused_window():
+    """(ウィンドウ ID, 種類) を返す。確認できなければ None。"""
+    window = hyprland("activewindow")
+    if not isinstance(window, dict) or "address" not in window:
+        return None
+    return window["address"], window.get("class", "")
+
+
+def screen_locked():
+    """画面ロック中か。Hyprland はロックを solitaryBlockedBy の LOCK で示す。"""
+    monitors = hyprland("monitors")
+    if isinstance(monitors, list):
+        blockers = [m.get("solitaryBlockedBy") for m in monitors if isinstance(m, dict)]
+        if any("LOCK" in (b or []) for b in blockers):
+            return True
+        if any(b is not None and "WORKSPACE" not in b for b in blockers):
+            return False
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if comm.read_text().strip() == "hyprlock":
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def is_terminal(window_class):
@@ -86,7 +130,11 @@ def perform(action, focus, keys):
         dictation("start" if action == DICTATE else "stop")
         return None
     assert action in (SEND, UNDO)
-    if not focus or focused_window() != focus:
+    if not focus:
+        return "送り先のウィンドウを確認できません"
+    if focus[1] == APP_ID:
+        return "文章を入力するウィンドウに切り替えてください"
+    if focused_window() != focus:
         return "ウィンドウが変わったため中止しました"
     run(*key_command(action, focus[1], keys))
     return None

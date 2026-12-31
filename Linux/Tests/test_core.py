@@ -1,5 +1,6 @@
 import array
 import math
+import os
 import random
 import tempfile
 import unittest
@@ -9,8 +10,9 @@ import fixtures
 from fixtures import packets, report, reports
 
 import dji_probe
+from dji_vibe_mic.beat import highlight as overlay_highlight
 from dji_vibe_mic import bluetooth, desktop
-from dji_vibe_mic.audio import Decoder, gain_table
+from dji_vibe_mic.audio import Decoder, VirtualMic, gain_table
 from dji_vibe_mic.calibrate import Calibration
 from dji_vibe_mic.config import Config
 from dji_vibe_mic.gestures import (ACTIONS, DICTATE, PACES, SEND, UNDO, Clicks,
@@ -103,7 +105,7 @@ class ClicksTest(unittest.TestCase):
 class FakeHost:
     def __init__(self):
         self.state, self.window, self.visible = "idle", ("0x1", "code"), True
-        self.menu, self.done, self.texts = False, [], []
+        self.menu, self.done, self.texts, self.single = False, [], [], False
 
     def dictation(self): return self.state
     def focus(self): return self.window
@@ -111,7 +113,7 @@ class FakeHost:
     def show(self, start, timing): self.menu = True
     def select(self, action): self.selected = action
     def hide(self): self.menu = False
-    def message(self, text, ms=0, icon=None): self.menu = False; self.texts.append(text)
+    def message(self, text, ms=0, icon=None): self.texts.append(text)
     def perform(self, action, focus): self.done.append((action, focus))
 
 
@@ -152,11 +154,31 @@ class InteractionTest(unittest.TestCase):
         self.p.play("1000")
         self.assertEqual(self.host.done, [("stop", None)])
 
-    def test_nothing_while_transcribing(self):
-        self.host.state = "busy"
-        self.p.choose(SEND)
-        self.p.play("0" * 20)
+    def test_nothing_while_transcribing_or_locked(self):
+        for state in ("busy", "locked"):
+            self.host.state = state
+            self.p.choose(SEND)
+            self.p.play("0" * 20)
         self.assertEqual(self.host.done, [])
+
+    def test_locking_during_a_choice_cancels_it(self):
+        self.p.play("1000")
+        self.host.state = "locked"
+        self.p.play("0" * 11 + "1000")
+        self.assertEqual(self.host.done, [])
+
+    def test_dictation_only(self):
+        self.host.single = True
+        self.p.play("1000")
+        self.assertFalse(self.host.menu)
+        self.host.state = "recording"
+        self.p.play("0" * 6 + "1000")
+        self.assertEqual([a for a, _ in self.host.done], [DICTATE, "stop"])
+        # 押している間に状態が変わったら、開始と停止を取り違えない。
+        self.p.play("0" * 6 + "1")
+        self.host.state = "idle"
+        self.p.play("0" * 12)
+        self.assertEqual(len(self.host.done), 2)
 
     def test_recording_started_elsewhere_cancels_the_menu(self):
         self.p.play("1000")
@@ -197,29 +219,40 @@ class InteractionTest(unittest.TestCase):
 
 
 class CalibrationTest(unittest.TestCase):
-    def run_with(self, delays):
+    def run_with(self, delays, last="1" + "0" * 50, wrong=None):
         labels = {a: a for a in ACTIONS}
         p = Player(lambda host, now: Calibration(host, Timing(), now, labels))
-        delays = iter(delays)
-        while p.target.result is None:
-            p.play("0" * 20)
-            target = p.target.targets[len(p.target.samples)]
-            p.choose(target, Timing(delay=next(delays)))
-            p.play("0" * 3)
-            self.assertEqual(p.host.done, [])
+        for i, delay in enumerate(delays):
+            p.play("0" * 21)
+            target = p.target.targets[p.target.round]
+            p.choose(wrong if i == 4 and wrong else target, Timing(delay=delay))
+            if p.target.result is not None:
+                return p.target
+        self.assertIsNone(p.target.result)
+        p.play("0" * 21 + last)
+        self.assertEqual(p.host.done, [])
         return p.target
 
     def test_measures_the_delay(self):
         for delay in (0, 330, 800):
             c = self.run_with([delay] * 6)
-            self.assertTrue(c.result)
+            self.assertTrue(c.result, c.reason)
             self.assertAlmostEqual(c.delay, delay, delta=110)
 
-    def test_unsteady_presses_are_not_saved(self):
-        self.assertFalse(self.run_with([0, 450, 900] * 20).result)
+    def test_failures_are_not_saved(self):
+        self.assertIs(self.run_with([0, 450, 900] * 2).result, False)
+        self.assertIs(self.run_with([300] * 3 + [900] * 3).result, False)
+        self.assertIs(self.run_with([300] * 6, wrong=DICTATE).result, False)
+        self.assertIs(self.run_with([300] * 6, last="1" + "0" * 14 + "1000").result, False)
 
-    def test_recovers_from_one_bad_round(self):
-        self.assertTrue(self.run_with([300, 300, 1100] + [300] * 6).result)
+    def test_loss_and_silence_end_it(self):
+        labels = {a: a for a in ACTIONS}
+        for spoil in (lambda p: p.target.receive(Discontinuity(p.device), p.time),
+                      lambda p: p.target.reset(), lambda p: p.play("0" * 600)):
+            p = Player(lambda host, now: Calibration(host, Timing(), now, labels))
+            p.play("0" * 21)
+            spoil(p)
+            self.assertIs(p.target.result, False)
 
 
 class RestTest(unittest.TestCase):
@@ -265,10 +298,40 @@ class RestTest(unittest.TestCase):
         self.assertEqual(bluetooth.rfcomm_channels(b"\x35\x00"), [])
 
     def test_names(self):
-        for name in ("DJI Mic Mini", "DJIMicMini-123ABC", "DJI Mic Mini - 82C069", "DJI Mic Mini (123xyz)"):
-            self.assertTrue(bluetooth.MINI.fullmatch(name), name)
-        for name in ("DJI Mic Mini 2", "DJI Mic Mini 2S-ABC123", "DJI Mic 3", "DJI Mic Mini-2S"):
-            self.assertFalse(bluetooth.MINI.fullmatch(name), name)
+        for name, model in {
+                "DJI Mic Mini": "DJI Mic Mini", "DJIMicMini-123ABC": "DJI Mic Mini",
+                " DJI Mic Mini - 82C069 ": "DJI Mic Mini", "DJI Mic Mini (123xyz)": "DJI Mic Mini",
+                "DJI Mic Mini 2": "DJI Mic Mini 2", "DJIMicMini2-abcdef": "DJI Mic Mini 2",
+                "DJI MIC MINI2_001122": "DJI Mic Mini 2", "DJI Mic Mini 2S-ABC123": "DJI Mic Mini 2S",
+                "DJI-MIC2-12AB34": "DJI Mic 2", "DJI-MIC2-12AB": "DJI Mic 2", "DJI Mic 3": "DJI Mic 3",
+                "DJI-MICX-12AB": "DJI Mic (機種不明)"}.items():
+            self.assertEqual(bluetooth.model(name), model, name)
+        for name in ("DJI Mic 20", "DJI Mic 3 Pro", "DJI Mic Mini 20", "DJIMicMini2SX-ABC123",
+                     "DJI Mic Mini 2 - ABC12", "DJIMicMini-2S", "DJI Mic Mini (2)", "DJI Mic Mini-",
+                     "DJI Osmo", "AirPods"):
+            self.assertIsNone(bluetooth.model(name), name)
+
+    def test_choice_of_transmitter(self):
+        choose = bluetooth.choose
+        self.assertEqual(choose(["a"], "", None), "a")
+        self.assertIsNone(choose([], "", None))
+        self.assertRaises(OSError, choose, ["a", "b"], "", None)
+        self.assertEqual(choose(["a", "b"], "b", "a"), "b")
+        self.assertEqual(choose(["a", "b"], "", "a"), "a")
+        self.assertIsNone(choose(["b"], "", "a"))  # 切れた後、別の 1 台へ移らない
+
+    def test_highlight_never_shows_a_choice_in_the_gap(self):
+        timing = Timing()
+        windows = [timing.window(a) for a in ACTIONS]
+        for t in range(0, timing.duration + 400, 5):
+            mark = overlay_highlight(windows, t, None, False)
+            still = overlay_highlight(windows, t, None, True)
+            inside = any(low <= t < high for low, high in windows)
+            self.assertEqual(still is not None, inside)
+            if inside:
+                self.assertEqual((mark[1], mark[4]), (36, 1))
+            if mark:
+                self.assertTrue(0 <= mark[3] <= 1 and 0 <= mark[4] <= 1)
 
     def test_keys(self):
         keys = {"send": "Return", "undo": "ctrl+z", "undo_terminal": "ctrl+underscore"}
@@ -280,19 +343,50 @@ class RestTest(unittest.TestCase):
 
     def test_config(self):
         with tempfile.TemporaryDirectory() as folder:
-            path, state = Path(folder, "c.toml"), Path(folder, "s/calibration.json")
+            path, state = Path(folder, "c/config.toml"), Path(folder, "s/state.json")
             config = Config(path, state)
-            self.assertFalse(config.calibrated)
-            self.assertEqual(config.timing.delay, 550)
+            config.address = "A"
+            self.assertEqual((config.calibrated, config.timing.delay), (False, 550))
             config.save_delay(320)
             self.assertEqual((config.calibrated, config.timing.delay), (True, 320))
-            for text in ('pace = "x"', 'order = ["send"]', 'gain_db = 99', '[keys]\nx = "a"'):
-                path.write_text(text)
-                self.assertRaises(ValueError, Config, path, state)
-            path.write_text('pace = "fast"\norder = ["send", "undo", "dictate"]')
-            self.assertFalse(Config(path, state).calibrated)
+            self.assertNotIn('"A"', state.read_text())
+            config.address = "B"  # 別のマイクの校正は使わない
+            self.assertFalse(config.calibrated)
+            config.address = "A"
+            config.save({"pace": "fast", "order": [SEND, UNDO, DICTATE], "color": "#123456"})
+            again = Config(path, state)
+            again.address = "A"
+            self.assertEqual((again.values, again.rgb), (config.values, 0x123456))
+            self.assertFalse(again.calibrated)
+            again.save({"pace": "normal"})
+            self.assertEqual(again.delay, 320)
+            again.save_delay(None)
+            self.assertFalse(again.calibrated)
+            again.paused = True
+            self.assertTrue(Config(path, state).paused)
+            for change in ({"pace": "x"}, {"order": ["send"]}, {"gain_db": 99}, {"x": 1},
+                           {"keys": {"x": "a"}}, {"keys": {"send": "a"}}, {"keys": {"undo": "Return"}},
+                           {"keys": {"undo": "foo+z"}}, {"keys": {"send": "-k"}}, {"color": "red"},
+                           {"dictation_only": 1}, {"transmitter": "x"}):
+                self.assertRaises(ValueError, again.save, change)
             state.write_text("broken")
             self.assertFalse(Config(path, state).calibrated)
+
+    def test_virtual_mic_only_decodes_while_someone_reads(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mic = VirtualMic(Path(folder))
+            os.mkfifo(mic.path)
+            mic.fd = os.open(mic.path, os.O_RDWR | os.O_NONBLOCK)
+            mic._mute()
+            self.assertFalse(mic.wanted())
+            os.read(mic.fd, 960)
+            self.assertTrue(mic.wanted())
+            for _ in range(40):  # 読み手がいなくなると、たまった声を捨てる
+                if mic.wanted():
+                    mic.write(b"\x11" * 480)
+            self.assertFalse(mic.wanted())
+            self.assertEqual(os.read(mic.fd, 65536), bytes(4096))
+            mic.close()
 
 
 if __name__ == "__main__":

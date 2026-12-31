@@ -5,8 +5,27 @@ import struct
 import subprocess
 
 CHANNEL = 12
-# 初代 Mic Mini だけを対象にする。Mini 2 などは名前で除く。
-MINI = re.compile(r"\s*DJI ?Mic ?Mini(?:\s*[-_]\s*[0-9A-Z]{6}|\s*\([0-9A-Z]{6}\))?\s*", re.I)
+MODELS = {"mini": "DJI Mic Mini", "mini2": "DJI Mic Mini 2", "mini2s": "DJI Mic Mini 2S",
+          "": "DJI Mic", "2": "DJI Mic 2", "3": "DJI Mic 3"}
+NAME = re.compile(r"DJI[ -]?Mic(?:[ -]?(Mini ?2S|Mini ?2|Mini)|[ -]?([23]))?"
+                  r"(?: *[-_] *[0-9A-Z]{6}| *\([0-9A-Z]{6}\))?", re.I)
+SHARED = re.compile(r"DJI-MICX-(?:[0-9A-Z]{4}|[0-9A-Z]{6})", re.I)
+CONFIRMED = ("DJI Mic Mini", "DJI Mic Mini 2")
+
+
+def model(name):
+    """名前から機種を推定する。DJI のマイクでなければ None。"""
+    name = name.strip()
+    if SHARED.fullmatch(name):
+        return "DJI Mic (機種不明)"
+    if re.fullmatch(r"DJI-MIC2-[0-9A-Z]{4}", name, re.I):
+        return "DJI Mic 2"
+    found = NAME.fullmatch(name)
+    return found and MODELS[(found[1] or found[2] or "").lower().replace(" ", "")]
+
+
+class Unsupported(OSError):
+    """つなぎ直すまで再試行しても変わらない失敗。"""
 
 
 def bluetoothctl(*args):
@@ -14,14 +33,33 @@ def bluetoothctl(*args):
                           capture_output=True, text=True, timeout=10).stdout
 
 
-def find_connected():
-    """接続済みの Mic Mini のアドレス。なければ None。"""
-    hits = [address for address, name in
-            re.findall(r"^Device ([0-9A-F:]{17}) (.+)$", bluetoothctl("devices"), re.M)
-            if MINI.fullmatch(name) and "Connected: yes" in bluetoothctl("info", address)]
-    if len(hits) > 1:
-        raise OSError("Mic Mini が複数接続されています。1 台だけにしてください")
-    return hits[0] if hits else None
+def paired():
+    """[(アドレス, 名前, 接続中か, 電池残量 or None)]"""
+    found = []
+    for address, name in re.findall(r"^Device ([0-9A-F:]{17}) (.+)$", bluetoothctl("devices"), re.M):
+        if model(name):
+            info = bluetoothctl("info", address)
+            level = re.search(r"Battery Percentage: \S+ \((\d+)\)", info)
+            found.append((address, name, "Connected: yes" in info, level and int(level[1])))
+    return found
+
+
+def choose(connected, preferred, pinned):
+    """使う 1 台を決める。切れたマイクの代わりに、別のマイクへ勝手に移らない。"""
+    if preferred or pinned:
+        wanted = preferred or pinned
+        return wanted if wanted in connected else None
+    if len(connected) > 1:
+        raise OSError("DJI のマイクが複数接続されています。設定で使う 1 台を選んでください")
+    return connected[0] if connected else None
+
+
+def powered():
+    """Bluetooth がオンか。確認できないときはオンとみなす。"""
+    try:
+        return "Powered: no" not in bluetoothctl("show")
+    except (OSError, subprocess.SubprocessError):
+        return True
 
 
 def _element(data, i):
@@ -80,18 +118,14 @@ def query_channels(address):
     raise OSError("サービス照会に失敗しました")
 
 
-def connect():
-    """接続済みのソケットを返す。マイクがつながっていなければ None。"""
-    address = find_connected()
-    if not address:
-        return None
+def connect(address):
     try:
         channels = query_channels(address)
     except (ValueError, IndexError) as error:
         raise OSError(f"サービス照会の応答を読めません: {error}") from error
     if channels != [CHANNEL]:
         # 別のチャンネルを試すとマイクが固まるという報告がある。
-        raise OSError(f"想定外のチャンネルです: {channels}")
+        raise Unsupported(f"対応する通信チャンネルがありません: {channels}")
     s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
     try:
         s.settimeout(10)

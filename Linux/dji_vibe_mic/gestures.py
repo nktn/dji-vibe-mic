@@ -174,7 +174,8 @@ class Warmup:
 class Interaction:
     """外部とのやりとりは host に任せる。host が持つもの:
 
-    dictation() -> "idle" | "recording" | "busy"、focus() -> 比較できる値か None、
+    single (音声入力のみのモードか)、
+    dictation() -> "idle" | "recording" | "busy" | "locked"、focus() -> 比較できる値か None、
     selector_visible() -> bool、show(start, timing)、select(action)、hide()、
     perform(action, focus)
     """
@@ -189,7 +190,7 @@ class Interaction:
         self.radio = RadioClicks(self.timing)
         self.warmup = Warmup(self.timing.quiet, self.now() + self.timing.quiet)
         self.start = self.focus = None
-        self.direct = False
+        self.direct = None
         self._hide()
 
     def _hide(self):
@@ -212,14 +213,15 @@ class Interaction:
         first = clicks.deadline is None
         pressed = getattr(signal, "pressed", False)
         if first:
-            self.direct, self.start = False, None
+            self.direct, self.start = None, None
             if pressed and self.radio.ready and not clicks.blocked(signal.ms):
                 state = self.host.dictation()
-                if state == "busy":
-                    # 文字起こし中に送信すると、文章より先に送られてしまう。
+                if state not in ("idle", "recording"):
+                    # 文字起こし中に送信すると、文章より先に送られてしまう。画面ロック中も受け付けない。
                     self.reset()
                     return
-                self.direct = state == "recording"
+                # メニューを出さずに決まる押下。押した時点の状態を覚え、変わったら取り消す。
+                self.direct = state if state == "recording" or self.host.single else None
                 self.start = (arrived, signal.ms)
                 self.focus = None if self.direct else self.host.focus()
         elif self.start:
@@ -236,7 +238,7 @@ class Interaction:
             if abs(host - device) >= STALE:
                 self.reset()
                 return
-        action = self.radio.consume(signal, self.direct)
+        action = self.radio.consume(signal, self.direct is not None)
         clicks = self.radio.clicks
         if action:
             self._finish(action)
@@ -253,7 +255,7 @@ class Interaction:
 
     def _finish(self, action):
         direct, focus = self.direct, self.focus
-        valid = self.host.dictation() == ("recording" if direct else "idle")
+        valid = self.host.dictation() == (direct or "idle")
         if not direct:
             valid = valid and self.host.selector_visible()
         if not valid:
@@ -261,5 +263,5 @@ class Interaction:
             return
         self._hide()
         self.start = self.focus = None
-        self.direct = False
-        self.host.perform("stop" if direct else action, focus)
+        self.direct = None
+        self.host.perform("stop" if direct == "recording" else action, focus)

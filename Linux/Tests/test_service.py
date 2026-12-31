@@ -1,4 +1,4 @@
-"""模擬マイクから Voxtype とキー入力までを、実際の時間で通しで確かめる (約 25 秒)。"""
+"""模擬マイクから Voxtype とキー入力までを、実際の時間で通しで確かめる (約 20 秒ずつ)。"""
 import json
 import os
 import socket
@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 folder = tempfile.TemporaryDirectory()
 ROOT = Path(folder.name)
@@ -17,16 +18,20 @@ os.environ["PATH"] = f"{ROOT}/bin:/usr/bin:/bin"
 
 from fixtures import packets, reports  # noqa: E402
 
-from dji_vibe_mic.__main__ import Host, Screen, now, session  # noqa: E402
-from dji_vibe_mic.config import KEYS  # noqa: E402
-from dji_vibe_mic.gestures import DICTATE, SEND, UNDO, Interaction, Timing  # noqa: E402
+from dji_vibe_mic import control  # noqa: E402
+from dji_vibe_mic.__main__ import describe, waybar  # noqa: E402
+from dji_vibe_mic.config import Config  # noqa: E402
+from dji_vibe_mic.gestures import DICTATE, SEND, UNDO  # noqa: E402
+from dji_vibe_mic.service import Screen, Service  # noqa: E402
 
+ADDRESS = "00:11:22:33:44:55"
 STUB_SCREEN = """
 import json, sys
 for line in sys.stdin:
     print("hidden" if "hide" in json.loads(line) else "shown", flush=True)
 """
 WINDOW = {"address": "0x1", "class": "code"}
+MONITOR = {"solitaryBlockedBy": ["WINDOWED"]}
 
 
 def script(name, body):
@@ -47,37 +52,61 @@ def hyprland():
         while True:
             client, _ = server.accept()
             with client:
-                assert client.recv(100) == b"j/activewindow"
-                client.sendall(json.dumps(WINDOW).encode())
+                reply = {b"j/activewindow": WINDOW, b"j/monitors": [MONITOR]}[client.recv(100)]
+                client.sendall(json.dumps(reply).encode())
     threading.Thread(target=answer, daemon=True).start()
 
 
+hyprland()
+
+
+class Microphone:
+    """仮想マイクの代わり。pactl は使わない。"""
+    ready, reading, failures = True, True, 0
+
+    def __init__(self): self.written = 0
+    def ensure(self): return True
+    def check(self): pass
+    def wanted(self): return True
+    def write(self, pcm): self.written += 1
+    def close(self): pass
+
+
+class Decoder:
+    def decode(self, sequence, payload): return b"\x00\x10" * 240
+    def set_gain(self, gain_db): pass
+
+
 class ServiceTest(unittest.TestCase):
-    def test_whole_path(self):
+    def scenario(self, steps):
         log = ROOT / "calls"
-        log.touch()
-        (ROOT / "voxtype").mkdir()
+        log.write_text("")
+        (ROOT / "voxtype").mkdir(exist_ok=True)
+        for name in ("config.toml", "state.json"):
+            (ROOT / name).unlink(missing_ok=True)
         state = ROOT / "voxtype/state"
         state.write_text("idle")
         script("voxtype", f'echo "voxtype $*" >> {log}\n'
                f'case $2 in start) echo recording;; *) echo idle;; esac > {state}\n')
         script("wtype", f'echo "wtype $*" >> {log}\n')
-        hyprland()
 
-        class Settings:
-            calibrated, keys = True, KEYS
+        # 録音を読んでいるのが Voxtype だと、テスト機能に答える。
+        script("pactl", 'case "$*" in "list short sources") printf "7\\tdji_vibe_mic\\n";; '
+               '"list source-outputs") printf "#1\\n\\tSource: 7\\n\\tname = voxtype\\n";; esac\n')
 
+        config = Config(ROOT / "config.toml", ROOT / "state.json")
         screen = Screen((sys.executable, "-c", STUB_SCREEN))
-        screen.ensure()
-        host = Host(Settings, screen)
-        timing = Timing()
-        mic, ours = socket.socketpair()
-        done, sent = [False], [0]
-        voice = []
-        thread = threading.Thread(target=session, args=(
-            lambda: ours if ours.fileno() >= 0 else None, Interaction(host, timing, now),
-            lambda n, _: voice.append(n), lambda: done[0], lambda _: time.sleep(0.05)))
+        links = [socket.socketpair() for _ in range(2)]
+        waiting = [ours for _, ours in links]
+        microphone, sent = Microphone(), [0]
+        service = Service(config, screen, Decoder(), microphone,
+                          devices=lambda: [(ADDRESS, "DJI Mic Mini", bool(waiting), 80)],
+                          connect=lambda address: waiting.pop(0))
+        server = control.listen(service.handle)
+        self.assertIsNone(control.listen(service.handle))  # 二重には起動しない
+        thread = threading.Thread(target=service.run)
         thread.start()
+        mic = [links[0][0]]
         clock = [time.monotonic()]
 
         def play(bits):
@@ -90,19 +119,60 @@ class ServiceTest(unittest.TestCase):
                 sent[0] += 22
                 clock[0] += 0.11
                 time.sleep(max(0, clock[0] - time.monotonic()))
-                mic.sendall(data)
+                mic[0].sendall(data)
 
         def choose(action):
+            timing = config.timing
             low, high = timing.window(action)
             n = round(((low + high) / 2 + timing.delay) / 110)
             play("1" + "0" * (n - 1) + "1000" + "000")
 
         def calls():
-            time.sleep(0.2)
-            clock[0] = time.monotonic()
+            play("00")  # 待つ間も報告を続ける。途切れると静かな時間の確認からやり直しになる
             return log.read_text().splitlines()
 
+        def ask(command, **arguments):
+            replies = []
+            worker = threading.Thread(
+                target=lambda: replies.append(control.ask(command, **arguments)))
+            worker.start()
+            while worker.is_alive() and service.connected:
+                play("0")
+            worker.join()
+            self.assertNotIn("error", *replies)
+            reply, = replies
+            return reply
+
         try:
+            steps(SimpleNamespace(**locals()))
+        finally:
+            service.stop()
+            server.close()
+            for ends in links:
+                ends[0].close()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+
+    def test_actions(self):
+        def steps(s):
+            play, choose, calls = s.play, s.choose, s.calls
+            ask, config, service = s.ask, s.config, s.service
+            play("0" * 11)
+            self.assertEqual(ask("status")["state"], "uncalibrated")
+            # 初めて押すと、何も実行せずに校正が始まる。
+            play("1000")
+            self.assertEqual(ask("status")["state"], "calibrating")
+            ask("cancel")
+            # 校正前は、試し押しだけができる。
+            ask("practice", on=True)
+            play("0" * 11)
+            choose(SEND)
+            self.assertEqual(ask("status")["last"], "試し押し: 送信")
+            ask("practice", on=False)
+            self.assertEqual(calls(), [])
+            config.save_delay(330)
+            service.orders.put({"command": "cancel"})
+            service._rebuild()
             play("0" * 11)
             choose(DICTATE)
             self.assertEqual(calls(), ["voxtype record start"])
@@ -116,18 +186,52 @@ class ServiceTest(unittest.TestCase):
             # 選んでいる間にウィンドウが変わったら送らない。
             play("1000")
             WINDOW["address"] = "0x2"
-            play("0" * (round((sum(timing.window(SEND)) / 2 + timing.delay) / 110) - 4) + "1000000")
+            play("0" * (round((sum(config.timing.window(SEND)) / 2 + 330) / 110) - 4) + "1000000")
             self.assertEqual(calls()[4:], [])
-            Settings.calibrated = False
+            # 画面ロック中は何もしない。
+            MONITOR["solitaryBlockedBy"] = ["LOCK"]
             choose(SEND)
             self.assertEqual(calls()[4:], [])
-            self.assertEqual(len(voice), sent[0])
-        finally:
-            done[0] = True
-            mic.close()
-            thread.join(5)
-            screen.close()
-        self.assertFalse(thread.is_alive())
+            MONITOR["solitaryBlockedBy"] = None
+        self.scenario(steps)
+
+    def test_modes(self):
+        def steps(s):
+            play, calls, ask, config = s.play, s.calls, s.ask, s.config
+            microphone, sent, mic, links, clock = s.microphone, s.sent, s.mic, s.links, s.clock
+            config.address = ADDRESS
+            config.save_delay(330)
+            play("0" * 11)
+            # 音が届くかのテストは、文字を入力せずに取り消す。
+            ask("test")
+            play("0" * 11)
+            self.assertEqual(ask("status")["last"], "音声入力のテスト: 成功")
+            self.assertEqual(calls(), ["voxtype record start", "voxtype record cancel"])
+            # 音声入力のみのモードでは、1 回押すだけで始まり、もう 1 回で止まる。
+            ask("set", values={"dictation_only": True})
+            play("0" * 11 + "1000" + "0" * 6)
+            self.assertEqual(calls()[2:], ["voxtype record start"])
+            play("1000")
+            self.assertEqual(calls()[3:], ["voxtype record stop"])
+            self.assertAlmostEqual(microphone.written, sent[0], delta=22)  # 最後の 1 報告は届く途中
+            # 一時停止するとつながりを切り、再開するとつなぎ直す。
+            self.assertEqual(control.ask("pause"), {"ok": True})
+            time.sleep(0.3)
+            status = ask("status")
+            self.assertEqual((status["state"], status["paused"]), ("paused", True))
+            self.assertTrue(Config(ROOT / "config.toml", ROOT / "state.json").paused)
+            self.assertIn("error", control.ask("set", values={"pace": "?"}))
+            mic[0].close()
+            mic[0] = links[1][0]
+            ask("resume")
+            time.sleep(1.2)
+            clock[0] = time.monotonic()
+            play("0" * 11)
+            status = ask("status")
+            self.assertEqual((status["state"], status["battery"]), ("ready", 80))
+            self.assertEqual(json.loads(waybar(status))["class"], "ready")
+            self.assertNotIn(ADDRESS, describe(status))
+        self.scenario(steps)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,507 @@
+"""常駐プログラムの本体。マイク、判定、画面、Voxtype をつなぐ。"""
+import json
+import queue
+import subprocess
+import sys
+import threading
+import time
+
+from . import bluetooth, desktop
+from .audio import SOURCE, VirtualMic, level
+from .calibrate import Calibration
+from .gestures import DICTATE, SEND, UNDO, Interaction
+from .radio import Discontinuity, Radio
+
+LABELS = {DICTATE: "音声入力", SEND: "送信", UNDO: "取り消し"}
+BACKOFF = (0.6, 1.2, 2.5, 5, 10)
+STREAM_GAP, SILENT_LIMIT, NO_REPORTS_LIMIT = 260, 6, 3
+PRACTICE_LIMIT = 600
+
+
+def now():
+    return int(time.monotonic() * 1000)
+
+
+def log(text):
+    print(text, flush=True)
+
+
+class Screen:
+    """選択画面のプロセスを動かし、本当に表示されているかを把握する。"""
+
+    def __init__(self, command=(sys.executable, "-m", "dji_vibe_mic.overlay")):
+        self.command, self.process, self.visible = command, None, False
+        self.lock = threading.Lock()
+
+    def ensure(self):
+        if self.process is None or self.process.poll() is not None:
+            self.visible = False
+            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, text=True)
+            threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+
+    def _read(self, process):
+        for line in process.stdout:
+            if process is self.process:
+                self.visible = line.strip() == "shown"
+        if process is self.process:
+            self.visible = False
+
+    def send(self, **order):
+        with self.lock:
+            try:
+                self.process.stdin.write(json.dumps(order) + "\n")
+                self.process.stdin.flush()
+            except (OSError, AttributeError, ValueError):
+                self.visible = False
+
+    def close(self):
+        if self.process:
+            try:
+                self.process.stdin.close()
+                self.process.wait(2)
+            except (OSError, subprocess.TimeoutExpired):
+                self.process.terminate()
+
+
+class Service:
+    def __init__(self, config, screen, decoder=None, microphone=None,
+                 devices=bluetooth.paired, connect=bluetooth.connect):
+        self.config, self.screen = config, screen
+        self.decoder, self.microphone = decoder, microphone or VirtualMic()
+        self.devices, self.connect = devices, connect
+        self.orders, self.jobs = queue.Queue(), queue.Queue()
+        self.done = threading.Event()
+        self.running = self.menu = False
+        self.practicing = self.practice_listening = False
+        self.practice_until = 0.0
+        self.connected = False
+        self.known, self.pinned, self.rejected = [], None, None
+        self.link, self.last = "マイクの接続を待っています", "まだありません"
+        self.name = ""
+        self.reconnects = self.gaps = self.withheld = 0
+        self.warning = ""
+        self.recent = b""
+        self.test = None
+        self.calibration = None
+        self.interaction = Interaction(self, config.timing, now)
+        threading.Thread(target=self._work, daemon=True).start()
+
+    # --- Interaction と Calibration から呼ばれる -------------------------------
+
+    @property
+    def single(self):
+        return self.config.dictation_only
+
+    def needs_calibration(self):
+        return self.connected and not self.single and not self.config.calibrated
+
+    def dictation(self):
+        if self.running or self.test:
+            return "busy"
+        if desktop.screen_locked():
+            return "locked"
+        if self.practicing:
+            return "recording" if self.practice_listening else "idle"
+        return desktop.dictation_state()
+
+    def focus(self):
+        return desktop.focused_window()
+
+    def selector_visible(self):
+        return self.menu and self.screen.visible
+
+    def show(self, start, timing):
+        if self.needs_calibration() and not self.practicing and not self.calibration:
+            # 初回は、ボタンを 1 回押すと校正の案内を開く。この押下は数えない。
+            self.orders.put({"command": "calibrate"})
+            return
+        self.menu = True
+        self.screen.send(show=start, end=timing.duration + timing.delay, color=self.config.rgb,
+                         slots=[[a, LABELS[a], *timing.window(a)] for a in timing.order])
+
+    def select(self, action):
+        self.screen.send(select=action)
+
+    def hide(self):
+        self.menu = False
+        self.screen.send(hide=True)
+
+    def message(self, text, ms=0, icon=None):
+        self.menu = False
+        self.screen.send(message=text, ms=ms, icon=icon)
+
+    def perform(self, action, focus):
+        if self.practicing:
+            if action in (DICTATE, "stop"):
+                self.practice_listening = action == DICTATE
+            text = {"stop": "音声入力を停止", DICTATE: "音声入力を開始（もう1回押すと停止）"}.get(
+                action, LABELS.get(action))
+            self.last = f"試し押し: {LABELS.get(action, '停止')}"
+            self.message(f"試し押し: {text}", 1500, icon=DICTATE if action == "stop" else action)
+            return
+        if action == DICTATE and not (self.decoder and self.microphone.ready):
+            self.withhold(action, "音声の準備ができていません")
+            return
+        self.running = True
+        self.jobs.put((action, focus, now()))
+
+    def withhold(self, action, reason):
+        self.withheld += 1
+        self.last = f"{LABELS.get(action, '停止')}: {reason}"
+        log(self.last)
+        self.message(reason, 1800)
+
+    def _work(self):
+        # 外部コマンドを待つ間も、受信と音声を止めない。
+        while True:
+            action, focus, asked = self.jobs.get()
+            try:
+                if action in (SEND, UNDO) and now() - asked > 170:
+                    reason = "時間が経ったため中止しました"
+                else:
+                    reason = desktop.perform(action, focus, self.config.keys)
+            except (OSError, subprocess.SubprocessError) as error:
+                log(f"{action}: {error}")
+                reason = "操作に失敗しました"
+            if reason:
+                self.withhold(action, reason)
+            else:
+                self.last = f"{LABELS.get(action, '停止')}: 実行"
+                log(self.last)
+            self.running = False
+
+    # --- 外からの操作 ----------------------------------------------------------
+
+    def handle(self, request):
+        """連絡用の接続ごとに、別のスレッドで呼ばれる。"""
+        command = request["command"]
+        if command == "status":
+            return self.status()
+        if command == "test":
+            return self.run_test()
+        if command not in ("pause", "resume", "toggle-pause", "practice", "calibrate", "cancel",
+                           "reset-calibration", "reconnect", "set"):
+            raise ValueError(f"知らない操作です: {command}")
+        reply = queue.Queue()
+        self.orders.put(request | {"reply": reply})
+        try:
+            return reply.get(timeout=1.8)
+        except queue.Empty:
+            return {"ok": True}  # 接続中など。受け付けは済んでいる。
+
+    def obey(self):
+        """たまった操作を受信の合間に行う。つなぎ直しが必要なら True。"""
+        again = False
+        while True:
+            try:
+                order = self.orders.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                again = bool(self._order(order)) or again
+                result = {"ok": True}
+            except (OSError, ValueError) as error:
+                result = {"error": str(error)}
+            if "reply" in order:
+                order["reply"].put(result)
+        if self.practicing and time.monotonic() > self.practice_until:
+            self._practice(False)
+        return again
+
+    def _order(self, order):
+        command, config = order["command"], self.config
+        if command in ("pause", "resume", "toggle-pause"):
+            config.paused = not config.paused if command == "toggle-pause" else command == "pause"
+            self._leave()
+            return True
+        if command == "practice":
+            self._practice(order.get("on", not self.practicing))
+        elif command == "calibrate":
+            if config.dictation_only:
+                raise ValueError("音声入力のみのモードでは校正は不要です")
+            if not self.connected:
+                raise ValueError("先にマイクを接続してください")
+            self._practice(False)
+            self.interaction.reset()
+            self.calibration = Calibration(self, config.timing, now, LABELS)
+        elif command == "cancel":
+            self._leave()
+        elif command == "reset-calibration":
+            self._leave()
+            config.save_delay(None)
+            self._rebuild()
+        elif command == "reconnect":
+            self.rejected = self.pinned = None
+            return True
+        elif command == "set":
+            before = config.transmitter
+            config.save(order["values"])
+            self._leave()
+            if self.decoder:
+                self.decoder.set_gain(config.gain_db)
+            self._rebuild()
+            if config.transmitter != before:
+                self.pinned = self.rejected = None
+                return True
+        return False
+
+    def _leave(self):
+        self.calibration = None
+        self._practice(False)
+        self.interaction.reset()
+        self.hide()
+
+    def _practice(self, on):
+        if self.practicing == on:
+            return
+        self.practicing, self.practice_listening = on, False
+        self.practice_until = time.monotonic() + PRACTICE_LIMIT
+        self.interaction.reset()
+        self.message("試し押しを始めました。キーは送りません" if on else "試し押しを終えました", 1800)
+
+    def _rebuild(self):
+        self.interaction = Interaction(self, self.config.timing, now)
+
+    def run_test(self):
+        """実際に録音を始め、Voxtype が仮想マイクを読み、音が届くかを確かめる。文字は入力しない。"""
+        if desktop.dictation_state() != "idle" or self.running or self.test or self.calibration:
+            return {"error": "音声入力か校正が終わってから試してください"}
+        if not self.connected or not self.microphone.ready or not self.decoder:
+            return {"error": "マイクか音声の準備ができていません"}
+        self.test = result = {"started": False, "reading": False, "signal": False}
+        self.last = "テスト中です。マイクに話しかけてください"
+        self.message(self.last)
+        threading.Thread(target=self._test, args=(result,), daemon=True).start()
+        return {"ok": True}
+
+    def _test(self, result):
+        try:
+            desktop.dictation("start")
+            loud, deadline = 0, time.monotonic() + 6
+            while time.monotonic() < deadline:
+                time.sleep(0.2)
+                if desktop.dictation_state() == "recording":
+                    if not result["started"]:
+                        deadline = time.monotonic() + 4
+                    result["started"] = True
+                    result["reading"] |= desktop.voxtype_reads(SOURCE)
+                    # 完全な無音は 0。小さな音でも届いていれば数える。
+                    loud = loud + 1 if result["reading"] and level(self.recent) > 0.05 else 0
+                    result["signal"] |= loud >= 2
+                    if all(result.values()):
+                        break
+                elif result["started"]:
+                    break
+        except (OSError, subprocess.SubprocessError) as error:
+            log(f"テスト: {error}")
+        finally:
+            try:
+                desktop.dictation("cancel")
+            except (OSError, subprocess.SubprocessError) as error:
+                log(f"テストの録音を止められません: {error}")
+            steps = (("started", "Voxtype の録音開始"), ("reading", "仮想マイクの読み取り"),
+                     ("signal", "音の検出"))
+            missing = next((text for key, text in steps if not result[key]), None)
+            self.last = f"音声入力のテスト: {f'{missing}を確認できません' if missing else '成功'}"
+            log(self.last)
+            self.message(self.last, 3000)
+            self.test = None
+
+    def state(self):
+        if self.config.paused:
+            return "paused", "一時停止中"
+        if self.calibration:
+            return "calibrating", "校正中"
+        if not self.connected:
+            return "waiting", self.link
+        if self.practicing:
+            return "practice", "試し押し中"
+        if self.needs_calibration():
+            return "uncalibrated", "校正が必要です"
+        return "ready", "使えます"
+
+    def status(self):
+        config = self.config
+        key, text = self.state()
+        battery = next((b for a, _, _, b in self.known if a == config.address), None)
+        return {
+            "state": key, "text": text, "device": self.name if self.connected else "",
+            "battery": battery if self.connected else None,
+            "microphone": self.microphone.ready and self.decoder is not None,
+            "reading": self.microphone.reading,
+            "level": level(self.recent) if self.microphone.reading else 0,
+            "delay": config.delay, "practicing": self.practicing, "paused": config.paused,
+            "warning": self.warning, "last": self.last, "withheld": self.withheld,
+            "reconnects": self.reconnects, "gaps": self.gaps,
+            "audio_errors": self.microphone.failures, "settings": config.values,
+            "devices": [[address, name] for address, name, _, _ in self.known],
+        }
+
+    # --- 受信 ------------------------------------------------------------------
+
+    def voice(self, sequence, payload):
+        if not self.decoder or not self.microphone.ready or not self.microphone.wanted():
+            self.recent = b""
+            return
+        pcm = self.decoder.decode(sequence, payload)
+        self.recent = pcm or self.recent
+        self.microphone.write(pcm)
+
+    def receive(self, item, arrived):
+        if isinstance(item, Discontinuity):
+            self.gaps += 1
+        if not self.calibration:
+            self.interaction.receive(item, arrived)
+            return
+        self.calibration.receive(item, arrived)
+        self._finish_calibration()
+
+    def _finish_calibration(self):
+        session = self.calibration
+        if not session or session.result is None:
+            return
+        self.calibration = None
+        if session.result:
+            self.config.save_delay(session.delay)
+            self.last = f"校正しました ({session.delay} ms)"
+            self.message("校正しました。ボタンを使えます", 2500)
+        else:
+            self.last = f"校正を中止: {session.reason}"
+            self.message(f"{session.reason}。設定は変えていません", 3500)
+        log(self.last)
+        self._rebuild()
+
+    def interrupt(self):
+        """進行中の選択を捨てる。校正中なら、校正も終える。"""
+        if self.calibration:
+            self.calibration.reset()
+            self._finish_calibration()
+        else:
+            self.interaction.reset()
+
+    def serve(self, sock):
+        """切断されるまで受信を続け、理由を返す。"""
+        radio, silent, last = Radio(), 0, None
+        sock.settimeout(0.85)
+        self.interrupt()
+        while not self.done.is_set():
+            if self.obey():
+                return None
+            try:
+                data = sock.recv(65536)
+            except TimeoutError:
+                silent += 1
+                if silent == 1:
+                    self.interrupt()
+                if silent > SILENT_LIMIT:
+                    return "マイクからデータが届きません"
+                continue
+            if not data:
+                return "マイクが切断しました"
+            arrived = now()
+            if silent or last is not None and arrived - last > STREAM_GAP:
+                radio = Radio()
+                self.interrupt()
+            silent, last = 0, arrived
+            frames, signals = radio.feed(data)
+            for item in signals:
+                self.received = True
+                self.receive(item, arrived)
+            for sequence, payload in frames:
+                self.voice(sequence, payload)
+        return None
+
+    def wait(self, seconds):
+        deadline = time.monotonic() + seconds
+        while not self.done.is_set() and not self.obey() and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+    def find(self):
+        """つなぐマイクを決める。なければ None。"""
+        self.known = self.devices()
+        connected = [address for address, _, up, _ in self.known if up]
+        address = bluetooth.choose(connected, self.config.transmitter, self.pinned)
+        if self.rejected and self.rejected not in connected:
+            self.rejected = None  # つなぎ直されたら、もう一度試す
+        return address
+
+    def run(self):
+        threading.Thread(target=self._watch, daemon=True).start()
+        attempt = silent_connections = 0
+        reported = None
+        while not self.done.is_set():
+            if self.config.paused:
+                self.wait(1)
+                attempt = 0
+                continue
+            self.screen.ensure()
+            sock = address = None
+            try:
+                address = self.find()
+                if not address:
+                    self.link = ("マイクの接続を待っています" if bluetooth.powered()
+                                 else "Bluetooth がオフです。オンにすると自動でつなぎます")
+                    attempt = min(attempt, 3)
+                elif address != self.rejected:
+                    sock = self.connect(address)
+            except bluetooth.Unsupported as error:
+                self.link, self.rejected = str(error), address
+            except (OSError, subprocess.SubprocessError) as error:
+                self.link = f"接続できません: {error}"
+            if sock:
+                attempt, silent_connections = self._session(
+                    sock, address, attempt, silent_connections)
+            if self.link != reported:
+                log(self.link)
+                reported = self.link
+            if not self.config.paused:
+                self.wait(BACKOFF[min(attempt, len(BACKOFF) - 1)])
+                attempt += 1
+
+    def _session(self, sock, address, attempt, silent_connections):
+        self.config.address = self.pinned = address
+        name = next(n for a, n, _, _ in self.known if a == address)
+        self.name = bluetooth.model(name) or "DJI Mic"
+        self.connected, self.received = True, False
+        self._rebuild()
+        self.microphone.ensure()
+        log(f"接続しました: {self.name}")
+        began, reason = time.monotonic(), None
+        with sock:
+            try:
+                reason = self.serve(sock)
+            except OSError as error:
+                reason = f"通信エラー: {error}"
+        self.interrupt()
+        self.connected = False
+        self.recent = b""
+        self.link = reason or "接続し直しています"
+        if reason:
+            self.reconnects += 1
+        if self.received:
+            return (0 if time.monotonic() - began > 30 else attempt), 0
+        silent_connections += 1
+        if reason and silent_connections >= NO_REPORTS_LIMIT and self.name not in bluetooth.CONFIRMED:
+            self.link, self.rejected = "対応するボタンの信号が届きません", address
+            silent_connections = 0
+        return attempt, silent_connections
+
+    def _watch(self):
+        """受信を止めないよう、時間のかかる確認は別のスレッドで行う。"""
+        while not self.done.wait(10):
+            try:
+                self.microphone.check()
+                self.microphone.ensure()
+                if self.connected:
+                    self.known = self.devices()
+                    self.warning = (
+                        "マイクが通常の音声機器としても使われています。ボタンが途切れることがあります"
+                        if self.config.address and desktop.card_visible(self.config.address) else "")
+            except (OSError, subprocess.SubprocessError) as error:
+                log(f"状態を確認できません: {error}")
+
+    def stop(self):
+        self.done.set()
+        self.microphone.close()
+        self.screen.close()
