@@ -361,6 +361,7 @@ class Service:
             "reconnects": self.reconnects, "gaps": self.gaps,
             "audio_errors": self.microphone.failures, "shell": self.screen.connected,
             "dictation_only": config.dictation_only,
+            "order": list(config.order), "keys": dict(config.keys),
             "devices": [[address, name] for address, name, _, _ in self.known],
         }
 

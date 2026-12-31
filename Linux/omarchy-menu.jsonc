@@ -1,14 +1,13 @@
   // dji-vibe-mic begin
   "setup.dji-mic": {"icon":"󰍬","label":"DJI Mic"},
-  "setup.dji-mic.panel": {"icon":"󰍬","label":"デバイス","action":"omarchy-shell shell toggle nktn.dji-vibe-mic"},
+  "setup.dji-mic.panel": {"icon":"󰍬","label":"状態と使い方を見る","action":"omarchy-shell shell toggle nktn.dji-vibe-mic"},
   "setup.dji-mic.pause": {"icon":"󰏤","label":"待ち受けを一時停止","when":"! grep -qs '\"paused\": true' ~/.local/state/dji-vibe-mic/state.json","action":"~/.local/bin/dji-vibe-mic pause"},
   "setup.dji-mic.resume": {"icon":"󰐊","label":"待ち受けを開始","when":"grep -qs '\"paused\": true' ~/.local/state/dji-vibe-mic/state.json","action":"~/.local/bin/dji-vibe-mic resume"},
   "setup.dji-mic.practice": {"icon":"󰝁","label":"試し押し","description":"キーを送らずに、押すタイミングを確かめる","action":"~/.local/bin/dji-vibe-mic practice"},
+  "setup.dji-mic.test": {"icon":"󰙨","label":"音声入力をテスト","action":"~/.local/bin/dji-vibe-mic test"},
   "setup.dji-mic.calibrate": {"icon":"󰓾","label":"調整","action":"~/.local/bin/dji-vibe-mic calibrate"},
   "setup.dji-mic.reset-calibration": {"icon":"󰩺","label":"調整をクリア","action":"~/.local/bin/dji-vibe-mic reset-calibration"},
-  "setup.dji-mic.test": {"icon":"󰙨","label":"音声入力をテスト","action":"~/.local/bin/dji-vibe-mic test"},
   "setup.dji-mic.reconnect": {"icon":"󰑐","label":"再接続","action":"~/.local/bin/dji-vibe-mic reconnect"},
-  "setup.dji-mic.autostart-on": {"icon":"󰐥","label":"ログイン時に開く","when":"! systemctl --user is-enabled -q dji-vibe-mic","action":"systemctl --user enable --now dji-vibe-mic"},
-  "setup.dji-mic.autostart-off": {"icon":"󰐥","label":"ログイン時に開かない","when":"systemctl --user is-enabled -q dji-vibe-mic","action":"systemctl --user disable dji-vibe-mic"},
-  "setup.dji-mic.config": {"icon":"󰒓","label":"設定ファイル","action":"omarchy-launch-editor ~/.config/dji-vibe-mic/config.toml"},
+  "setup.dji-mic.config": {"icon":"󰒓","label":"設定ファイルを開く","action":"omarchy-launch-editor ~/.config/dji-vibe-mic/config.toml"},
+  "setup.dji-mic.autostart": {"icon":"󰐥","label":"ログイン時に開く","checked":"systemctl --user is-enabled -q dji-vibe-mic","action":"systemctl --user is-enabled -q dji-vibe-mic && systemctl --user disable dji-vibe-mic || systemctl --user enable --now dji-vibe-mic"},
   // dji-vibe-mic end
