@@ -1,6 +1,5 @@
 import array
-import json
-import os
+import math
 import random
 import tempfile
 import unittest
@@ -11,7 +10,7 @@ from fixtures import packets, report, reports
 
 import dji_probe
 from dji_vibe_mic import bluetooth, desktop
-from dji_vibe_mic.audio import Decoder
+from dji_vibe_mic.audio import Decoder, gain_table
 from dji_vibe_mic.calibrate import Calibration
 from dji_vibe_mic.config import Config
 from dji_vibe_mic.gestures import (ACTIONS, DICTATE, PACES, SEND, UNDO, Clicks,
@@ -240,6 +239,22 @@ class RestTest(unittest.TestCase):
         probe = dji_probe.Radio(seen.append, lambda _: None)
         probe.feed(packets(reports("010")))
         self.assertEqual(seen, [False, True, False])
+
+        self.assertAlmostEqual(max(steady), 16000, delta=300)
+
+    def test_loud_sound_is_softened_like_the_original(self):
+        table = gain_table(20 * math.log10(2))
+        for sample in range(-32768, 32768, 5):
+            value = sample / 32768 * 2
+            excess = abs(value) - 0.75
+            if excess > 0:
+                value = (1 - 0.25 / (1 + 4 * excess)) * (1 if value > 0 else -1)
+            self.assertAlmostEqual(table[sample], value * 32767, delta=1)
+        for gain in (-30, 0, 6, 20):
+            table = gain_table(gain)
+            rising = [table[i] for i in range(-32768, 32768)]
+            self.assertEqual(rising, sorted(rising))
+            self.assertLess(max(rising), 32767)
 
     def test_sdp(self):
         proto = bytes.fromhex("350c35031901003505190003080c")

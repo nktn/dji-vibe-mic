@@ -1,4 +1,5 @@
-"""LC3 の復号と仮想マイク。"""
+"""LC3 の復号、音量の調整、仮想マイク。"""
+import array
 import ctypes
 import ctypes.util
 import errno
@@ -14,8 +15,25 @@ SOURCE = "dji_vibe_mic"
 S16 = 0
 
 
+def gain_table(gain_db):
+    """16 bit の値から、音量を上げた後の値を引く表。負の値は負の添字でそのまま引ける。
+
+    元アプリの Audio.swift と同じく、最大の 75% を超えた分だけをなだらかに抑える。
+    """
+    gain = 10 ** (gain_db / 20) / 32768
+
+    def convert(sample):
+        value = abs(sample) * gain
+        if value > 0.75:
+            value = 1 - 0.25 / (1 + 4 * (value - 0.75))
+        return round(value * 32767) * (1 if sample >= 0 else -1)
+
+    return array.array("h", map(convert, [*range(32768), *range(-32768, 0)]))
+
+
 class Decoder:
-    def __init__(self, path=None):
+    def __init__(self, path=None, gain_db=6):
+        self._gain = gain_table(gain_db)
         path = path or ctypes.util.find_library("lc3")
         if not path:
             raise OSError("liblc3 がありません (sudo pacman -S liblc3)")
@@ -61,14 +79,15 @@ class Decoder:
     def _one(self, payload):
         code = self._decode(self._handle, payload, len(payload or b""), S16, self._out, 1)
         self.concealed += code != 0
-        return bytes(self._out) if code >= 0 else bytes(2 * SAMPLES)
+        if code < 0:
+            return bytes(2 * SAMPLES)
+        return array.array("h", map(self._gain.__getitem__, self._out)).tobytes()
 
 
 class VirtualMic:
     """PipeWire の pipe-source。読み手が遅れたら古い音をためずに捨てる。"""
 
-    def __init__(self, gain_db=6, directory=None):
-        self.gain_db = gain_db
+    def __init__(self, directory=None):
         self.path = (directory or RUNTIME / "dji-vibe-mic") / "audio.fifo"
         self.fd = self.module = None
         self.retry_at = 0.0
@@ -91,8 +110,8 @@ class VirtualMic:
         self.fd = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK)
         # 録音を始めたときに古い音が混ざらないよう、ためる量を約 40 ms に抑える。
         fcntl.fcntl(self.fd, fcntl.F_SETPIPE_SZ, 4096)
-        # 符号付きの dB は相対指定になるため、絶対値に直して渡す。
-        run("pactl", "set-source-volume", SOURCE, str(round(65536 * 10 ** (self.gain_db / 60))))
+        # 音量は復号時に上げてある。以前の音量が復元されて二重にならないよう 100% に戻す。
+        run("pactl", "set-source-volume", SOURCE, "100%")
 
     def write(self, pcm):
         if self.fd is None:

@@ -47,7 +47,7 @@ systemctl --user start dji-vibe-mic
 ```toml
 pace = "normal"                        # fast / normal / relaxed。変えたら校正し直す
 order = ["dictate", "send", "undo"]
-gain_db = 6                            # 仮想マイクの音量
+gain_db = 6                            # 音量を上げる量。大きい音は割れないよう抑える
 
 [keys]
 send = "Return"

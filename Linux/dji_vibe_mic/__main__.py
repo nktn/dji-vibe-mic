@@ -210,9 +210,9 @@ def main():
             host.message("校正しました", 1500)
             time.sleep(1.5)
             return
-        decoder, microphone = None, VirtualMic(config.gain_db)
+        decoder, microphone = None, VirtualMic()
         try:
-            decoder = Decoder()
+            decoder = Decoder(gain_db=config.gain_db)
         except (OSError, AttributeError) as error:
             log(f"音声は使えません: {error}")
 
