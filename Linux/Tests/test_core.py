@@ -1,7 +1,10 @@
 import array
+import json
 import math
 import os
 import random
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,11 +13,10 @@ import fixtures
 from fixtures import packets, report, reports
 
 import dji_probe
-from dji_vibe_mic.beat import highlight as overlay_highlight
 from dji_vibe_mic import bluetooth, desktop
 from dji_vibe_mic.audio import Decoder, VirtualMic, gain_table
 from dji_vibe_mic.calibrate import Calibration
-from dji_vibe_mic.config import Config
+from dji_vibe_mic.config import Config, validate
 from dji_vibe_mic.gestures import (ACTIONS, DICTATE, PACES, SEND, UNDO, Clicks,
                                    Interaction, RadioClicks, Timing)
 from dji_vibe_mic.radio import Button, Discontinuity, Radio
@@ -320,18 +322,24 @@ class RestTest(unittest.TestCase):
         self.assertEqual(choose(["a", "b"], "", "a"), "a")
         self.assertIsNone(choose(["b"], "", "a"))  # 切れた後、別の 1 台へ移らない
 
+    @unittest.skipUnless(shutil.which("node"), "node がありません")
     def test_highlight_never_shows_a_choice_in_the_gap(self):
         timing = Timing()
         windows = [timing.window(a) for a in ACTIONS]
-        for t in range(0, timing.duration + 400, 5):
-            mark = overlay_highlight(windows, t, None, False)
-            still = overlay_highlight(windows, t, None, True)
-            inside = any(low <= t < high for low, high in windows)
-            self.assertEqual(still is not None, inside)
+        times = list(range(0, timing.duration + 400, 5))
+        beat = Path(__file__).parent.parent / "plugin/Beat.js"
+        marks, still = json.loads(subprocess.run(
+            ["node", "-e", f"const {{ highlight }} = require({json.dumps(str(beat))});"
+             f"const w = {json.dumps(windows)}, t = {json.dumps(times)};"
+             "console.log(JSON.stringify([false, true].map(r => t.map(e => highlight(w, e, -1, r)))))"],
+            capture_output=True, text=True, check=True).stdout)
+        for t, mark, rest in zip(times, marks, still):
+            inside = [i for i, (low, high) in enumerate(windows) if low <= t < high]
+            self.assertEqual([rest["at"]] if rest else [], inside)
             if inside:
-                self.assertEqual((mark[1], mark[4]), (36, 1))
+                self.assertEqual((mark["at"], mark["width"], mark["opacity"]), (inside[0], 1, 1))
             if mark:
-                self.assertTrue(0 <= mark[3] <= 1 and 0 <= mark[4] <= 1)
+                self.assertTrue(all(0 <= mark[k] <= 1 for k in ("width", "height", "fill", "opacity")))
 
     def test_keys(self):
         keys = {"send": "Return", "undo": "ctrl+z", "undo_terminal": "ctrl+underscore"}
@@ -353,22 +361,33 @@ class RestTest(unittest.TestCase):
             config.address = "B"  # 別のマイクの校正は使わない
             self.assertFalse(config.calibrated)
             config.address = "A"
-            config.save({"pace": "fast", "order": [SEND, UNDO, DICTATE], "color": "#123456"})
+            config.create()
+            self.assertFalse(config.reload())  # 最初に作るファイルは、初期値と同じ
+            self.assertEqual(config.error, "")
+            path.write_text('pace = "fast"\norder = ["send", "undo", "dictate"]\n')
+            self.assertTrue(config.reload())
+            self.assertFalse(config.reload())
+            config.create()
             again = Config(path, state)
             again.address = "A"
-            self.assertEqual((again.values, again.rgb), (config.values, 0x123456))
+            self.assertEqual((again.values, again.pace), (config.values, "fast"))
             self.assertFalse(again.calibrated)
-            again.save({"pace": "normal"})
-            self.assertEqual(again.delay, 320)
+            path.write_text('pace = "?"\n')
+            self.assertFalse(again.reload())  # 誤りがあれば、前の設定のまま
+            self.assertIn("pace", again.error)
+            self.assertEqual(again.pace, "fast")
+            path.unlink()
+            self.assertTrue(again.reload())
+            self.assertEqual((again.error, again.delay), ("", 320))
             again.save_delay(None)
             self.assertFalse(again.calibrated)
             again.paused = True
             self.assertTrue(Config(path, state).paused)
             for change in ({"pace": "x"}, {"order": ["send"]}, {"gain_db": 99}, {"x": 1},
                            {"keys": {"x": "a"}}, {"keys": {"send": "a"}}, {"keys": {"undo": "Return"}},
-                           {"keys": {"undo": "foo+z"}}, {"keys": {"send": "-k"}}, {"color": "red"},
+                           {"keys": {"undo": "foo+z"}}, {"keys": {"send": "-k"}},
                            {"dictation_only": 1}, {"transmitter": "x"}):
-                self.assertRaises(ValueError, again.save, change)
+                self.assertRaises(ValueError, validate, change)
             state.write_text("broken")
             self.assertFalse(Config(path, state).calibrated)
 

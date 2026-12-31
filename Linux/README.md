@@ -1,4 +1,4 @@
-# Omarchy 版（開発中）
+# Omarchy 4 版（開発中）
 
 初代 DJI Mic Mini を Bluetooth で直接つなぎ、ペアリングボタンで Voxtype の音声入力、送信、取り消しを操作します。
 
@@ -15,11 +15,11 @@
 | 音声入力中 | 1 回押す | 音声入力を止める |
 | 文字起こし中、画面ロック中 | 押す | 何もしない |
 
-設定で「音声入力のみ」にすると、選択画面を出さず、1 回押すと開始、もう 1 回で停止になります。
+設定ファイルで `dictation_only = true` にすると、選択画面を出さず、1 回押すと開始、もう 1 回で停止になります。
 
 素早い 2 度押しは、マイクがレシーバー用に切り替わることがあるので避けてください。
 
-送信は Enter、取り消しは Ctrl+Z です。端末では Ctrl+Z がプログラムを止めてしまうため、代わりに Ctrl+_ を送ります。選んでいる間にウィンドウが変わったときは、キーを送りません。
+送信は Enter、取り消しは Ctrl+Z です。端末では Ctrl+Z がプログラムを止めてしまうため、代わりに Ctrl+_ を送ります。選んでいる間にウィンドウが変わったときや、Omarchy メニューやパネルが開いているときは、キーを送りません。
 
 ## 実機での確認
 
@@ -30,6 +30,8 @@
 ```
 
 ## 導入と校正
+
+Omarchy 4 と、音声入力に選んだ Voxtype が必要です。Omarchy 3 では動きません。
 
 ```sh
 ./install.sh
@@ -44,16 +46,22 @@
 `install.sh` は次の設定も加えます。
 
 - Voxtype のサービスにだけ、仮想マイク `dji_vibe_mic` を使わせます。ほかのアプリの設定は変えません。
+- Omarchy のシェルに、選択画面とバーのアイコンを出すプラグイン `nktn.dji-vibe-mic` を加えます。
+- `~/.config/omarchy/extensions/omarchy-menu.jsonc` に、DJI Mic の項目を加えます。削除すると元に戻ります。
 - DJI のマイクを通常の Bluetooth 音声機器から外します。通話用の音声接続が始まると、ボタンの信号が止まるためです。
 
 ## 操作と設定
 
-アプリ一覧の「DJI Vibe Mic」で設定ウィンドウが開きます。コマンドでも操作できます。
+選択画面とパネルの色、枠、角、文字は、使っている Omarchy のテーマに合わせて変わります。
+
+- **バーのマイクのアイコン**: クリックすると、状態、電池、音量、よく使う操作が出ます。右クリックで一時停止と再開を切り替えます。バーからアイコンを外すと、プラグイン全体が止まり、選択画面も出なくなります。
+- **Omarchy メニューの Setup > DJI Mic**: 一時停止、試し押し、校正、テスト、つなぎ直し、ログイン時の起動、設定ファイル。
+- **コマンド**: 下の表のとおりです。
 
 | コマンド | 内容 |
 | --- | --- |
-| `dji-vibe-mic` | 設定ウィンドウを開く |
 | `dji-vibe-mic status` | 状態と診断情報を表示する |
+| `dji-vibe-mic devices` | 使えるマイクとアドレスを表示する |
 | `dji-vibe-mic toggle-pause` | ボタンの監視を止める、再開する |
 | `dji-vibe-mic practice` | キーを送らない試し押しを始める、終える（10 分で自動終了） |
 | `dji-vibe-mic calibrate` / `cancel` / `reset-calibration` | 校正する、やめる、消す |
@@ -62,25 +70,12 @@
 
 ログは `journalctl --user -u dji-vibe-mic -f` です。
 
-Waybar に出す場合は、次の項目を加えます。
-
-```json
-"custom/dji-vibe-mic": {
-  "exec": "~/.local/bin/dji-vibe-mic status --waybar",
-  "return-type": "json",
-  "interval": 5,
-  "on-click": "~/.local/bin/dji-vibe-mic",
-  "on-click-right": "~/.local/bin/dji-vibe-mic toggle-pause"
-}
-```
-
-設定は `~/.config/dji-vibe-mic/config.toml` に保存します。手で書き換えたときは `systemctl --user restart dji-vibe-mic` で反映します。省略した項目は次の初期値です。
+設定は `~/.config/dji-vibe-mic/config.toml` に書きます。保存するとすぐに反映します。書き間違いがあれば知らせて、前の設定のまま動き続けます。ファイルを消すと初期値に戻ります。
 
 ```toml
 pace = "normal"                        # fast / normal / relaxed。変えたら校正し直す
 order = ["dictate", "send", "undo"]
 dictation_only = false                 # 音声入力のみ
-color = "blue"                         # green / mint / purple / pink / orange / "#RRGGBB"
 transmitter = ""                       # 使うマイクのアドレス。空なら自動
 gain_db = 6                            # 音量を上げる量。大きい音は割れないよう抑える
 

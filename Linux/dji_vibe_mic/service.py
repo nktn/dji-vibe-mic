@@ -1,8 +1,9 @@
 """常駐プログラムの本体。マイク、判定、画面、Voxtype をつなぐ。"""
 import json
 import queue
+import socket
+import struct
 import subprocess
-import sys
 import threading
 import time
 
@@ -26,42 +27,54 @@ def log(text):
     print(text, flush=True)
 
 
-class Screen:
-    """選択画面のプロセスを動かし、本当に表示されているかを把握する。"""
+class Shell:
+    """Omarchy シェルのプラグインに画面を任せ、本当に表示されているかを把握する。"""
 
-    def __init__(self, command=(sys.executable, "-m", "dji_vibe_mic.overlay")):
-        self.command, self.process, self.visible = command, None, False
+    def __init__(self):
+        self.client, self.showing = None, False
         self.lock = threading.Lock()
 
-    def ensure(self):
-        if self.process is None or self.process.poll() is not None:
-            self.visible = False
-            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE,
-                                            stdout=subprocess.PIPE, text=True)
-            threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+    @property
+    def connected(self):
+        return self.client is not None
 
-    def _read(self, process):
-        for line in process.stdout:
-            if process is self.process:
-                self.visible = line.strip() == "shown"
-        if process is self.process:
-            self.visible = False
+    @property
+    def visible(self):
+        return self.connected and self.showing
 
     def send(self, **order):
         with self.lock:
+            if not self.client:
+                return
             try:
-                self.process.stdin.write(json.dumps(order) + "\n")
-                self.process.stdin.flush()
-            except (OSError, AttributeError, ValueError):
-                self.visible = False
+                self.client.sendall(json.dumps(order, ensure_ascii=False).encode() + b"\n")
+            except OSError:
+                self.client = None
 
-    def close(self):
-        if self.process:
-            try:
-                self.process.stdin.close()
-                self.process.wait(2)
-            except (OSError, subprocess.TimeoutExpired):
-                self.process.terminate()
+    def serve(self, client, lines, handle):
+        """1 つの接続を、切れるまで受け持つ。シェルが起動し直したら、新しい方を使う。"""
+        # シェルが固まっても、ボタンの受信を止めない。
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 0, 200000))
+        with self.lock:
+            self.client, self.showing = client, False
+        try:
+            for line in lines:
+                request = json.loads(line)
+                if "shown" in request:
+                    if self.client is client:
+                        self.showing = request["shown"] is True
+                    continue
+                try:
+                    reply = handle(request)
+                except (ValueError, TypeError, KeyError) as error:
+                    reply = {"error": str(error)}
+                self.send(reply=reply)
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self.lock:
+                if self.client is client:
+                    self.client, self.showing = None, False
 
 
 class Service:
@@ -74,7 +87,7 @@ class Service:
         self.done = threading.Event()
         self.running = self.menu = False
         self.practicing = self.practice_listening = False
-        self.practice_until = 0.0
+        self.practice_until = self.reload_at = 0.0
         self.connected = False
         self.known, self.pinned, self.rejected = [], None, None
         self.link, self.last = "マイクの接続を待っています", "まだありません"
@@ -117,7 +130,7 @@ class Service:
             self.orders.put({"command": "calibrate"})
             return
         self.menu = True
-        self.screen.send(show=start, end=timing.duration + timing.delay, color=self.config.rgb,
+        self.screen.send(show=now() - start, end=timing.duration + timing.delay,
                          slots=[[a, LABELS[a], *timing.window(a)] for a in timing.order])
 
     def select(self, action):
@@ -181,7 +194,7 @@ class Service:
         if command == "test":
             return self.run_test()
         if command not in ("pause", "resume", "toggle-pause", "practice", "calibrate", "cancel",
-                           "reset-calibration", "reconnect", "set"):
+                           "reset-calibration", "reconnect"):
             raise ValueError(f"知らない操作です: {command}")
         reply = queue.Queue()
         self.orders.put(request | {"reply": reply})
@@ -192,7 +205,7 @@ class Service:
 
     def obey(self):
         """たまった操作を受信の合間に行う。つなぎ直しが必要なら True。"""
-        again = False
+        again = self._reload()
         while True:
             try:
                 order = self.orders.get_nowait()
@@ -208,6 +221,28 @@ class Service:
         if self.practicing and time.monotonic() > self.practice_until:
             self._practice(False)
         return again
+
+    def _reload(self):
+        """設定ファイルが書き換えられていたら反映する。つなぎ直しが必要なら True。"""
+        if time.monotonic() < self.reload_at:
+            return False
+        self.reload_at = time.monotonic() + 1
+        config, before, error = self.config, self.config.transmitter, self.config.error
+        changed = config.reload()
+        if config.error and config.error != error:
+            log(config.error)
+            self.message(config.error, 5000)
+        if not changed:
+            return False
+        self._leave()
+        if self.decoder:
+            self.decoder.set_gain(config.gain_db)
+        self._rebuild()
+        self.message("設定を反映しました", 1500)
+        if config.transmitter == before:
+            return False
+        self.pinned = self.rejected = None
+        return True
 
     def _order(self, order):
         command, config = order["command"], self.config
@@ -234,16 +269,6 @@ class Service:
         elif command == "reconnect":
             self.rejected = self.pinned = None
             return True
-        elif command == "set":
-            before = config.transmitter
-            config.save(order["values"])
-            self._leave()
-            if self.decoder:
-                self.decoder.set_gain(config.gain_db)
-            self._rebuild()
-            if config.transmitter != before:
-                self.pinned = self.rejected = None
-                return True
         return False
 
     def _leave(self):
@@ -332,9 +357,10 @@ class Service:
             "reading": self.microphone.reading,
             "level": level(self.recent) if self.microphone.reading else 0,
             "delay": config.delay, "practicing": self.practicing, "paused": config.paused,
-            "warning": self.warning, "last": self.last, "withheld": self.withheld,
+            "warning": config.error or self.warning, "last": self.last, "withheld": self.withheld,
             "reconnects": self.reconnects, "gaps": self.gaps,
-            "audio_errors": self.microphone.failures, "settings": config.values,
+            "audio_errors": self.microphone.failures, "shell": self.screen.connected,
+            "dictation_only": config.dictation_only,
             "devices": [[address, name] for address, name, _, _ in self.known],
         }
 
@@ -428,6 +454,7 @@ class Service:
 
     def run(self):
         threading.Thread(target=self._watch, daemon=True).start()
+        threading.Thread(target=self._publish, daemon=True).start()
         attempt = silent_connections = 0
         reported = None
         while not self.done.is_set():
@@ -435,7 +462,6 @@ class Service:
                 self.wait(1)
                 attempt = 0
                 continue
-            self.screen.ensure()
             sock = address = None
             try:
                 address = self.find()
@@ -487,6 +513,22 @@ class Service:
             silent_connections = 0
         return attempt, silent_connections
 
+    def watch(self, client, lines):
+        """Omarchy シェルのプラグインとの接続を受け持つ。"""
+        self.screen.serve(client, lines, self.handle)
+
+    def _publish(self):
+        """状態が変わったら、バーのプラグインへ送る。"""
+        client = sent = None
+        while not self.done.wait(0.25):
+            if not self.screen.connected:
+                client = None
+                continue
+            status = self.status()
+            if status != sent or client is not self.screen.client:
+                client, sent = self.screen.client, status
+                self.screen.send(status=status)
+
     def _watch(self):
         """受信を止めないよう、時間のかかる確認は別のスレッドで行う。"""
         while not self.done.wait(10):
@@ -504,4 +546,3 @@ class Service:
     def stop(self):
         self.done.set()
         self.microphone.close()
-        self.screen.close()

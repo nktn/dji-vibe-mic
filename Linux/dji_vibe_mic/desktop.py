@@ -10,7 +10,10 @@ from pathlib import Path
 from .gestures import DICTATE, SEND, UNDO
 
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-APP_ID = "io.github.nktn.dji-vibe-mic"
+# 開いている間はキー入力を受け取る、Omarchy シェルの画面。
+KEYBOARD_LAYERS = {"omarchy-menu", "omarchy-keyboard-panel", "omarchy-clipboard", "omarchy-emojis",
+                   "omarchy-reminders", "omarchy-image-selector", "omarchy-dock-apps", "omarchy-polkit",
+                   "omarchy-network-qr", "omarchy-fingerprint"}
 TERMINALS = ("ghostty", "alacritty", "kitty", "foot", "wezterm", "xterm", "konsole", "terminal")
 
 
@@ -84,6 +87,16 @@ def focused_window():
     return window["address"], window.get("class", "")
 
 
+def menu_open():
+    """Omarchy メニューやバーのパネルなど、キーを横取りする画面が開いているか。"""
+    layers = hyprland("layers")
+    if not isinstance(layers, dict):
+        return False
+    return any(surface.get("namespace") in KEYBOARD_LAYERS
+               for monitor in layers.values() for level in monitor.get("levels", {}).values()
+               for surface in level)
+
+
 def screen_locked():
     """画面ロック中か。Hyprland はロックを solitaryBlockedBy の LOCK で示す。"""
     monitors = hyprland("monitors")
@@ -93,13 +106,11 @@ def screen_locked():
             return True
         if any(b is not None and "WORKSPACE" not in b for b in blockers):
             return False
-    for comm in Path("/proc").glob("[0-9]*/comm"):
-        try:
-            if comm.read_text().strip() == "hyprlock":
-                return True
-        except OSError:
-            pass
-    return False
+    try:
+        # Omarchy 4 のロック画面は、シェルの一部として動く。
+        return json.loads(run("omarchy-shell", "lock", "status", timeout=0.5)).get("locked") is True
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return False
 
 
 def is_terminal(window_class):
@@ -132,8 +143,8 @@ def perform(action, focus, keys):
     assert action in (SEND, UNDO)
     if not focus:
         return "送り先のウィンドウを確認できません"
-    if focus[1] == APP_ID:
-        return "文章を入力するウィンドウに切り替えてください"
+    if menu_open():
+        return "メニューやパネルを閉じてください"
     if focused_window() != focus:
         return "ウィンドウが変わったため中止しました"
     run(*key_command(action, focus[1], keys))

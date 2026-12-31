@@ -2,7 +2,6 @@
 import json
 import os
 import socket
-import sys
 import tempfile
 import threading
 import time
@@ -19,19 +18,15 @@ os.environ["PATH"] = f"{ROOT}/bin:/usr/bin:/bin"
 from fixtures import packets, reports  # noqa: E402
 
 from dji_vibe_mic import control  # noqa: E402
-from dji_vibe_mic.__main__ import describe, waybar  # noqa: E402
+from dji_vibe_mic.__main__ import describe  # noqa: E402
 from dji_vibe_mic.config import Config  # noqa: E402
 from dji_vibe_mic.gestures import DICTATE, SEND, UNDO  # noqa: E402
-from dji_vibe_mic.service import Screen, Service  # noqa: E402
+from dji_vibe_mic.service import Service, Shell  # noqa: E402
 
 ADDRESS = "00:11:22:33:44:55"
-STUB_SCREEN = """
-import json, sys
-for line in sys.stdin:
-    print("hidden" if "hide" in json.loads(line) else "shown", flush=True)
-"""
 WINDOW = {"address": "0x1", "class": "code"}
 MONITOR = {"solitaryBlockedBy": ["WINDOWED"]}
+LAYERS = {"eDP-1": {"levels": {"2": [{"namespace": "omarchy-bar"}]}}}
 
 
 def script(name, body):
@@ -52,12 +47,29 @@ def hyprland():
         while True:
             client, _ = server.accept()
             with client:
-                reply = {b"j/activewindow": WINDOW, b"j/monitors": [MONITOR]}[client.recv(100)]
+                reply = {b"j/activewindow": WINDOW, b"j/monitors": [MONITOR],
+                         b"j/layers": LAYERS}[client.recv(100)]
                 client.sendall(json.dumps(reply).encode())
     threading.Thread(target=answer, daemon=True).start()
 
 
 hyprland()
+
+
+def shell(statuses):
+    """Omarchy シェルのプラグインの代わり。選択画面を出した、消したと答える。"""
+    client = socket.socket(socket.AF_UNIX)
+    client.connect(str(control.PATH))
+    client.sendall(b'{"command": "watch"}\n')
+
+    def answer():
+        for line in client.makefile():
+            order = json.loads(line)
+            if "status" in order:
+                statuses.append(order["status"])
+            elif order.keys() & {"show", "message", "hide"}:
+                client.sendall(json.dumps({"shown": "hide" not in order}).encode() + b"\n")
+    threading.Thread(target=answer, daemon=True).start()
 
 
 class Microphone:
@@ -95,14 +107,15 @@ class ServiceTest(unittest.TestCase):
                '"list source-outputs") printf "#1\\n\\tSource: 7\\n\\tname = voxtype\\n";; esac\n')
 
         config = Config(ROOT / "config.toml", ROOT / "state.json")
-        screen = Screen((sys.executable, "-c", STUB_SCREEN))
         links = [socket.socketpair() for _ in range(2)]
         waiting = [ours for _, ours in links]
         microphone, sent = Microphone(), [0]
-        service = Service(config, screen, Decoder(), microphone,
+        service = Service(config, Shell(), Decoder(), microphone,
                           devices=lambda: [(ADDRESS, "DJI Mic Mini", bool(waiting), 80)],
                           connect=lambda address: waiting.pop(0))
-        server = control.listen(service.handle)
+        server = control.listen(service.handle, service.watch)
+        statuses = []
+        shell(statuses)
         self.assertIsNone(control.listen(service.handle))  # 二重には起動しない
         thread = threading.Thread(target=service.run)
         thread.start()
@@ -183,6 +196,11 @@ class ServiceTest(unittest.TestCase):
             WINDOW["class"] = "Alacritty"
             choose(UNDO)
             self.assertEqual(calls()[3:], ["wtype -M ctrl -k underscore -m ctrl"])
+            # Omarchy メニューなどが開いていたら、キーを横取りされるので送らない。
+            LAYERS["eDP-1"]["levels"]["3"] = [{"namespace": "omarchy-menu"}]
+            choose(SEND)
+            self.assertEqual(calls()[4:], [])
+            LAYERS["eDP-1"]["levels"].clear()
             # 選んでいる間にウィンドウが変わったら送らない。
             play("1000")
             WINDOW["address"] = "0x2"
@@ -199,6 +217,7 @@ class ServiceTest(unittest.TestCase):
         def steps(s):
             play, calls, ask, config = s.play, s.calls, s.ask, s.config
             microphone, sent, mic, links, clock = s.microphone, s.sent, s.mic, s.links, s.clock
+            statuses = s.statuses
             config.address = ADDRESS
             config.save_delay(330)
             play("0" * 11)
@@ -208,7 +227,9 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(ask("status")["last"], "音声入力のテスト: 成功")
             self.assertEqual(calls(), ["voxtype record start", "voxtype record cancel"])
             # 音声入力のみのモードでは、1 回押すだけで始まり、もう 1 回で止まる。
-            ask("set", values={"dictation_only": True})
+            path = ROOT / "config.toml"
+            path.write_text("dictation_only = true\n")
+            play("0" * 10)
             play("0" * 11 + "1000" + "0" * 6)
             self.assertEqual(calls()[2:], ["voxtype record start"])
             play("1000")
@@ -220,7 +241,8 @@ class ServiceTest(unittest.TestCase):
             status = ask("status")
             self.assertEqual((status["state"], status["paused"]), ("paused", True))
             self.assertTrue(Config(ROOT / "config.toml", ROOT / "state.json").paused)
-            self.assertIn("error", control.ask("set", values={"pace": "?"}))
+            self.assertIn("error", control.ask("set"))
+            path.write_text('pace = "?"\n')
             mic[0].close()
             mic[0] = links[1][0]
             ask("resume")
@@ -229,7 +251,8 @@ class ServiceTest(unittest.TestCase):
             play("0" * 11)
             status = ask("status")
             self.assertEqual((status["state"], status["battery"]), ("ready", 80))
-            self.assertEqual(json.loads(waybar(status))["class"], "ready")
+            self.assertIn("pace", status["warning"])
+            self.assertEqual(statuses[-1]["state"], "ready")  # バーにも届いている
             self.assertNotIn(ADDRESS, describe(status))
         self.scenario(steps)
 

@@ -12,10 +12,8 @@ from .gestures import ACTIONS, DEFAULT_DELAY, MAX_DELAY, PACES, Timing
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "dji-vibe-mic/config.toml"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "dji-vibe-mic/state.json"
-COLORS = {"blue": 0x0A84FF, "green": 0x00F900, "mint": 0x00C7BE,
-          "purple": 0xBF5AF2, "pink": 0xFF375F, "orange": 0xFF9F0A}
 DEFAULTS = {
-    "dictation_only": False, "order": list(ACTIONS), "pace": "normal", "color": "blue",
+    "dictation_only": False, "order": list(ACTIONS), "pace": "normal",
     "gain_db": 6, "transmitter": "",
     "keys": {"send": "Return", "undo": "ctrl+z", "undo_terminal": "ctrl+underscore"},
 }
@@ -46,8 +44,6 @@ def validate(data):
         raise ValueError(f"order には {', '.join(ACTIONS)} を 1 つずつ書いてください")
     if type(values["gain_db"]) not in (int, float) or not -30 <= values["gain_db"] <= 20:
         raise ValueError("gain_db は -30 から 20 の数にしてください")
-    if values["color"] not in COLORS and not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(values["color"])):
-        raise ValueError(f"color は {', '.join(COLORS)} か #RRGGBB にしてください")
     if values["transmitter"] and not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", str(values["transmitter"])):
         raise ValueError("transmitter は AA:BB:CC:DD:EE:FF の形にしてください")
     keys = values["keys"]
@@ -60,36 +56,72 @@ def validate(data):
     return values
 
 
-def dump(values):
-    """既知の項目だけを書き出す。文字列の書き方は TOML と JSON で共通。"""
-    lines = [f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in values.items() if k != "keys"]
-    lines += ["", "[keys]"] + [f"{k} = {json.dumps(v)}" for k, v in values["keys"].items()]
-    return "\n".join(lines) + "\n"
+TEMPLATE = """\
+# DJI Vibe Mic の設定。保存すると、すぐに反映します。
+
+# true にすると選択画面を出さず、1 回押すと音声入力を開始、もう 1 回で停止します。
+dictation_only = false
+
+# 光る順番。dictate (音声入力)、send (送信)、undo (取り消し) を 1 つずつ書きます。
+order = ["dictate", "send", "undo"]
+
+# 1 つが光る長さ。fast、normal、relaxed。変えたら校正し直してください。
+pace = "normal"
+
+# マイクの音量を上げる量 (dB)。大きい音は割れないよう抑えます。
+gain_db = 6
+
+# 使うマイクのアドレス。空なら自動。dji-vibe-mic devices で調べられます。
+transmitter = ""
+
+[keys]
+send = "Return"
+undo = "ctrl+z"
+# 端末では Ctrl+Z がプログラムを止めてしまうので、別のキーを使います。
+undo_terminal = "ctrl+underscore"
+"""
 
 
 class Config:
     def __init__(self, path=CONFIG, state=STATE):
         self.path, self.state = path, state
-        self.values = validate(tomllib.loads(path.read_text()) if path.exists() else {})
+        self.values, self.error, self._seen = validate({}), "", None
+        self.reload()
         self.address = None  # 接続中のマイク。校正はマイクごとに覚える。
+
+    def _stamp(self):
+        try:
+            stat = self.path.stat()
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
+
+    def reload(self):
+        """ファイルが変わっていれば読み直し、設定が変わったら True。誤りがあれば前の設定のまま。"""
+        stamp = self._stamp()
+        if stamp == self._seen:
+            return False
+        self._seen = stamp
+        try:
+            values = validate(tomllib.loads(self.path.read_text()) if stamp else {})
+        except (OSError, ValueError) as error:
+            self.error = f"設定を読めません: {error}"
+            return False
+        self.error = ""
+        changed, self.values = values != self.values, values
+        return changed
+
+    def create(self):
+        """説明つきの設定ファイルがなければ作る。"""
+        if not self.path.exists():
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(TEMPLATE)
 
     def __getattr__(self, name):
         try:
             return self.__dict__["values"][name]
         except KeyError:
             raise AttributeError(name) from None
-
-    @property
-    def rgb(self):
-        return COLORS.get(self.color) or int(self.color[1:], 16)
-
-    def save(self, changes):
-        values = validate(self.values | changes)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(dump(values))
-        temporary.replace(self.path)
-        self.values = values
 
     # ここから下は state.json。マイクのアドレスそのものは残さない。
     def _saved(self):

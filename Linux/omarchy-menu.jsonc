@@ -1,0 +1,14 @@
+  // dji-vibe-mic begin
+  "setup.dji-mic": {"icon":"󰍬","label":"DJI Mic"},
+  "setup.dji-mic.panel": {"icon":"󰍬","label":"状態を見る","action":"omarchy-shell shell toggle nktn.dji-vibe-mic"},
+  "setup.dji-mic.pause": {"icon":"󰏤","label":"一時停止","when":"! grep -qs '\"paused\": true' ~/.local/state/dji-vibe-mic/state.json","action":"~/.local/bin/dji-vibe-mic pause"},
+  "setup.dji-mic.resume": {"icon":"󰐊","label":"再開","when":"grep -qs '\"paused\": true' ~/.local/state/dji-vibe-mic/state.json","action":"~/.local/bin/dji-vibe-mic resume"},
+  "setup.dji-mic.practice": {"icon":"󰝁","label":"試し押し","description":"キーを送らずに、押すタイミングを確かめる","action":"~/.local/bin/dji-vibe-mic practice"},
+  "setup.dji-mic.calibrate": {"icon":"󰓾","label":"校正","action":"~/.local/bin/dji-vibe-mic calibrate"},
+  "setup.dji-mic.reset-calibration": {"icon":"󰩺","label":"校正を消す","action":"~/.local/bin/dji-vibe-mic reset-calibration"},
+  "setup.dji-mic.test": {"icon":"󰙨","label":"音声入力をテスト","action":"~/.local/bin/dji-vibe-mic test"},
+  "setup.dji-mic.reconnect": {"icon":"󰑐","label":"つなぎ直す","action":"~/.local/bin/dji-vibe-mic reconnect"},
+  "setup.dji-mic.autostart-on": {"icon":"󰐥","label":"ログイン時に起動する","when":"! systemctl --user is-enabled -q dji-vibe-mic","action":"systemctl --user enable --now dji-vibe-mic"},
+  "setup.dji-mic.autostart-off": {"icon":"󰐥","label":"ログイン時に起動しない","when":"systemctl --user is-enabled -q dji-vibe-mic","action":"systemctl --user disable dji-vibe-mic"},
+  "setup.dji-mic.config": {"icon":"󰒓","label":"設定ファイル","action":"omarchy-launch-editor ~/.config/dji-vibe-mic/config.toml"},
+  // dji-vibe-mic end

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "nktn.dji-vibe-mic",
+  "name": "DJI Vibe Mic",
+  "version": "1.0.0",
+  "author": "nktn",
+  "description": "DJI マイクのボタンで音声入力、送信、取り消しを選ぶ画面と、バーの表示。",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "Widget.qml"
+  },
+  "barWidget": {
+    "displayName": "DJI Vibe Mic",
+    "description": "DJI マイクの状態と操作",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

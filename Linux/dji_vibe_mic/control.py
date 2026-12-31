@@ -1,4 +1,7 @@
-"""常駐プログラムとの連絡。1 接続につき、JSON 1 行の依頼と JSON 1 行の返事。"""
+"""常駐プログラムとの連絡。1 行ずつの JSON で、依頼に返事をする。
+
+"watch" を送った接続 (Omarchy シェルのプラグイン) は、そのままつなぎ続ける。
+"""
 import json
 import os
 import socket
@@ -22,7 +25,7 @@ def ask(command, timeout=2.0, **arguments):
     return json.loads(line)
 
 
-def listen(handle):
+def listen(handle, watch=None):
     """待ち受けを始める。すでに動いているときは None。"""
     PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
@@ -39,7 +42,12 @@ def listen(handle):
         with client, client.makefile() as lines:
             try:
                 client.settimeout(2)
-                reply = handle(json.loads(lines.readline()))
+                request = json.loads(lines.readline())
+                if watch and request["command"] == "watch":
+                    client.settimeout(None)
+                    watch(client, lines)
+                    return
+                reply = handle(request)
             except (OSError, ValueError, TypeError, KeyError) as error:
                 reply = {"error": str(error)}
             try:

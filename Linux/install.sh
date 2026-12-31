@@ -1,5 +1,5 @@
 #!/bin/bash
-# DJI Mic Mini を Omarchy で使えるようにする。元に戻すには ./install.sh remove
+# DJI Mic Mini を Omarchy 4 で使えるようにする。元に戻すには ./install.sh remove
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -8,7 +8,8 @@ app="$HOME/.local/share/dji-vibe-mic"
 unit="$config/systemd/user/dji-vibe-mic.service"
 voxtype="$config/systemd/user/voxtype.service.d/dji-vibe-mic.conf"
 launcher="$HOME/.local/bin/dji-vibe-mic"
-desktop="$HOME/.local/share/applications/io.github.nktn.dji-vibe-mic.desktop"
+plugin="$config/omarchy/plugins/nktn.dji-vibe-mic"
+menu="$config/omarchy/extensions/omarchy-menu.jsonc"
 bluetooth="$config/wireplumber/wireplumber.conf.d/51-dji-vibe-mic.conf"
 
 reload() {
@@ -17,10 +18,47 @@ reload() {
   systemctl --user try-restart voxtype.service
 }
 
+menu_without_entries() {
+  [[ ! -f $menu ]] || sed '/\/\/ dji-vibe-mic begin$/,/\/\/ dji-vibe-mic end$/d' "$menu"
+}
+
+add_menu() {
+  local current
+  current=$(menu_without_entries)
+  [[ -n $current ]] || current=$'{\n}'
+  if ! grep -qE '^[[:space:]]*\{[[:space:]]*$' <<<"$current"; then
+    echo "$menu の形が想定と違うため、メニューには追加しませんでした。"
+    return
+  fi
+  mkdir -p "${menu%/*}"
+  # 最初の { の直後に入れる。書き換えは中身だけにして、リンクや権限を保つ。
+  awk 'NR == FNR { block = block $0 "\n"; next }
+       { print }
+       !done && /^[[:space:]]*\{[[:space:]]*$/ { printf "%s", block; done = 1 }' \
+    omarchy-menu.jsonc - <<<"$current" >"$menu.dji-vibe-mic"
+  cat "$menu.dji-vibe-mic" >"$menu"
+  rm "$menu.dji-vibe-mic"
+}
+
+enable_plugin() {
+  omarchy-shell shell rescanPlugins >/dev/null || return 1
+  for _ in {1..40}; do
+    [[ $(omarchy-shell shell enablePlugin nktn.dji-vibe-mic '{}') != "ok" ]] || return 0
+    sleep 0.05
+  done
+  return 1
+}
+
 if [[ ${1:-} == "remove" ]]; then
+  omarchy-plugin-disable nktn.dji-vibe-mic || true
   systemctl --user disable --now dji-vibe-mic.service || true
-  rm -f "$unit" "$voxtype" "$bluetooth" "$launcher" "$desktop"
-  rm -rf "$app/dji_vibe_mic"
+  rm -f "$unit" "$voxtype" "$bluetooth" "$launcher"
+  rm -rf "$app/dji_vibe_mic" "$plugin"
+  omarchy-shell -q shell rescanPlugins || true
+  if [[ -f $menu ]]; then
+    current=$(menu_without_entries)
+    printf '%s\n' "$current" >"$menu"
+  fi
   rmdir "$app" 2>/dev/null || true
   reload
   echo "削除しました。設定 ($config/dji-vibe-mic) と校正 (~/.local/state/dji-vibe-mic) は残しています。"
@@ -30,8 +68,17 @@ elif (($#)); then
   exit 1
 fi
 
+if ! command -v omarchy-plugin-enable >/dev/null; then
+  echo "Omarchy 4 が必要です。" >&2
+  exit 1
+fi
+if ! command -v voxtype >/dev/null; then
+  echo "先に Voxtype を入れてください: omarchy default dictation voxtype" >&2
+  exit 1
+fi
+
 missing=()
-for package in python python-gobject gtk4 gtk4-layer-shell liblc3 libpulse pipewire-pulse bluez-utils wtype; do
+for package in python liblc3 libpulse pipewire-pulse bluez-utils wtype; do
   pacman -Q "$package" &>/dev/null || missing+=("$package")
 done
 if ((${#missing[@]})); then
@@ -39,25 +86,19 @@ if ((${#missing[@]})); then
   sudo pacman -S --needed "${missing[@]}"
 fi
 
-mkdir -p "$app" "${unit%/*}" "${voxtype%/*}" "${bluetooth%/*}" "${launcher%/*}" "${desktop%/*}"
+mkdir -p "$app" "${unit%/*}" "${voxtype%/*}" "${bluetooth%/*}" "${launcher%/*}" "${plugin%/*}"
 rm -rf "$app/dji_vibe_mic"
 cp -r dji_vibe_mic "$app/"
 cp dji-vibe-mic.service "$unit"
+rm -rf "$plugin"
+cp -r plugin "$plugin"
+add_menu
 
 cat > "$launcher" <<'SH'
 #!/bin/sh
 cd "$HOME/.local/share/dji-vibe-mic" && exec /usr/bin/python3 -m dji_vibe_mic "$@"
 SH
 chmod +x "$launcher"
-cat > "$desktop" <<CONF
-[Desktop Entry]
-Type=Application
-Name=DJI Vibe Mic
-Comment=DJI マイクのボタンと音声入力の設定
-Exec="$launcher" settings
-Icon=audio-input-microphone
-Categories=Settings;
-CONF
 
 # Voxtype にだけ仮想マイクを使わせる。仮想マイクがないときは既定のマイクになる。
 cat > "$voxtype" <<'CONF'
@@ -78,5 +119,6 @@ CONF
 reload
 systemctl --user enable dji-vibe-mic.service
 systemctl --user restart dji-vibe-mic.service
+enable_plugin || echo "Omarchy のシェルに追加できませんでした。ログイン後に omarchy plugin enable nktn.dji-vibe-mic を実行してください。"
 echo "導入しました。マイクを Bluetooth で接続し、ボタンを 1 回押すと校正が始まります。"
-echo "設定はアプリ一覧の「DJI Vibe Mic」か、$launcher で開きます。"
+echo "状態と操作は、バーのマイクのアイコンか、Omarchy メニューの Setup > DJI Mic にあります。"
