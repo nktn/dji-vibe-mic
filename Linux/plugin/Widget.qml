@@ -51,7 +51,7 @@ Panel {
     if (state_ === "waiting") return "送信機の電源を入れ、Bluetooth で接続してください。"
     if (state_ === "practice") return "試し押し中です。押しても選ぶだけで、キーは送信しません。"
     if (state_ === "uncalibrated") return "初めに調整が必要です。送信機のリンクボタンを 1 回押すと始まります。"
-    if (status.dictation_only) return "リンクボタンを 1 回押して音声入力を開始、もう 1 回で終了します。"
+    if (status.dictation_only) return "送信機のリンクボタンを 1 回押して音声入力を開始、もう 1 回で終了します。"
     return "送信機のリンクボタンを 1 回押すと、画面下に選択バーが出ます。目的のアイコンが光ったら、もう 1 回押して確定します。"
   }
 
