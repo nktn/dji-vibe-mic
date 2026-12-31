@@ -40,7 +40,7 @@ class Calibration:
         self.asked_at = arrived
         step, target = f"{self.round + 1}/7", self.targets[self.round]
         if target:
-            self.host.message(f"{step} 「{self.labels[target]}」を選択してください。ペアリングボタンを一度押し、"
+            self.host.message(f"{step} 「{self.labels[target]}」を選択してください。リンクボタンを一度押し、"
                               "このアイコンが光ったらもう一度押します", icon=target)
         else:
             self.host.message(f"{step} 表示だけで、選択しないでください。一度押し、バーが消えるのを待ちます")

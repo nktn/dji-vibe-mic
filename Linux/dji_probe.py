@@ -293,7 +293,7 @@ def main():
             sys.exit(f"12 番チャンネルに接続できません: {error}")
         start = time.monotonic()
         print(f"接続しました。{args.seconds} 秒間、話しながら 3 秒おきに 1 回ずつ、"
-              "ペアリングボタンを短く押してください。")
+              "リンクボタンを短く押してください。")
         s.settimeout(3)
         try:
             while time.monotonic() - start < args.seconds:

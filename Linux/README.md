@@ -1,6 +1,6 @@
 # Omarchy 4 版（開発中）
 
-初代 DJI Mic Mini を Bluetooth で直接つなぎ、ペアリングボタンで Voxtype の音声入力、送信、取り消しを操作します。
+初代 DJI Mic Mini を Bluetooth で直接つなぎ、リンクボタンで Voxtype の音声入力、送信、取り消しを操作します。
 
 元の macOS 版との違いは [FEATURES.md](FEATURES.md) にまとめています。
 
