@@ -1,170 +1,121 @@
-# dji-vibe-mic<img align="right" width="40" src="Docs/Icon.png" alt="Black transmitter with a brushed silver DJI plate and a blue status light">
+# dji-vibe-mic Omarchy 版（開発中）
 
-<sub>**English** · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md)</sub>
+DJI Mic Mini のリンクボタン 1 つで、音声入力、送信、取り消しを選べるようにします。[Omarchy](https://omarchy.org) 4（Hyprland）用です。
 
-**One button. Three actions. Any app.** Dictate, send and undo with the pairing button on your DJI Mic.
+これは、macOS 用の [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) を Omarchy で使えるようにしたフォークです。ボタンの信号の読み方、選び方の判定、調整の手順は元のアプリから移植し、画面は Omarchy のシェルに合わせて作り直しました。コードは [Linux](Linux) にあります。macOS 版の使い方は元のリポジトリを見てください。このブランチに残っている [README.ja.md](README.ja.md) などの各言語のファイルは、元の macOS 版の説明のままです。
 
-<a id="install"></a>
-
-```sh
-brew install --cask misakago/tap/dji-vibe-mic
-```
-
-<details>
-<summary>Apple silicon · macOS 26+ · Setup</summary>
-
-[Homebrew](https://brew.sh/) · current Apple Command Line Tools (`xcode-select --install`).
-
-Homebrew builds and signs the app locally without Apple notarization. Approve the virtual mic installation when macOS asks. The app opens on first install.
-
-</details>
-
-[Pair](#setup) · [Codex setup](#codex) · [Update or remove](#update)
+> [!WARNING]
+> **実機ではまだ動作を確かめていません。** 模擬のマイクを使った自動テストと、Omarchy 4.6.3 のシェルを手元で動かした表示の確認までです。Hyprland 上での動作、本物のマイクとの接続、音声入力へのマイクの受け渡しは未確認です。
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Menu-dark.png"><img src="Docs/Screenshots/en/Menu.png" width="34.28%" alt="Menu bar shortcuts and controls"></picture>&nbsp;&nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Selector-dark.gif"><img src="Docs/Screenshots/en/Selector.gif" width="58.72%" alt="Choose Dictate on the first beat, press once to stop, then reopen the selector and choose Send on the second beat."></picture>
+  <img src="Linux/screens/selector.png" width="62%" alt="画面の下に出る選択バー。マイク、紙飛行機、戻る矢印が順に光る">&nbsp;
+  <img src="Linux/screens/panel.png" width="34%" alt="バーのアイコンから開くパネル。左から、使えるとき、一時停止中、調整前">
 </p>
 
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Device-dark.png"><img src="Docs/Screenshots/en/Device.png" width="31%" alt="Device, permissions, dictation input and updates"></picture>&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Shortcuts-dark.png"><img src="Docs/Screenshots/en/Shortcuts.png" width="31%" alt="Shortcut mappings, highlight colors and beat length"></picture>&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Practice-dark.png"><img src="Docs/Screenshots/en/Practice.png" width="31%" alt="Practice with the 3D transmitter"></picture>
-</p>
+## 対応
 
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Models-dark.png"><img src="Docs/Screenshots/en/Models.png" width="95%" alt="DJI Mic Mini · Mini 2 · Mini 2S · Mic · Mic 2 · Mic 3"></picture>
-</p>
-
-<p align="center"><sub>Preview data. The six models in Practice have different levels of hardware support.</sub></p>
-
-<details>
-<summary>Calibration and Codex setup screenshots</summary>
-
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Calibration-dark.png"><img src="Docs/Screenshots/en/Calibration.png" width="44.62%" alt="Bluetooth calibration preview with simulated button reports"></picture>&nbsp;&nbsp;&nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Guide-dark.png"><img src="Docs/Screenshots/en/Guide.png" width="48.38%" alt="Setup guide showing the virtual microphone and the single-tap shortcut"></picture>
-</p>
-
-</details>
-
-**Dictate ⌃⌥D · Send ↩ · Undo ⌘Z**
-
-Press once to open the selector. Press again on the highlighted action or wait to cancel. **During Codex dictation, press once to stop.** Rapid double presses can switch the original Mic Mini into receiver mode.
-
-<a id="setup"></a>
-## First use
-
-In **Device**, allow **Accessibility** to send shortcuts. Use **Practice** to try the button without sending anything.
-
-- **Bluetooth · Mic Mini** — Hold the pairing button for 2 seconds, connect in macOS Bluetooth settings and allow Bluetooth. Complete the six prompts in **Practice → Calibrate** and save. Calibration accounts for the delay between your press and the Bluetooth report.
-- **Receiver** — Pair the transmitter with the receiver, then plug the **receiver** into your Mac via USB. Allow Input Monitoring for buttons and Microphone for audio. Receiver Only skips calibration. With experimental receivers, press the physical button in Practice after each connection.
-
-<details>
-<summary>Beat order, Dictation Only and calibration</summary>
-
-| Default beat | Shortcut | Action |
-| --- | --- | --- |
-| Beat 1 | ⌃⌥D | Start dictation. Press once to stop. |
-| Beat 2 | Return ↩ | Send, insert a line break or confirm, depending on the active app. |
-| Beat 3 | ⌘Z | Undo the editor’s last operation. |
-
-The default is **Dictate → Send → Undo**. Choose any order in **Shortcuts → Beat order**. Upgrading keeps your current order. Shortcuts stay with their actions.
-
-**Shortcuts → Dictation Only** is optional and off by default. Press once to start and once to stop. This skips the selector, Send, Undo and beat calibration. Avoid rapid double presses in either mode.
-
-**Calibrate for the Bluetooth menu.** Return to the app to open **Practice → Calibrate…** automatically. If the app is in the background, press the pairing button once to open the guide. Make six prompted selections. For each one, press and release, then press again near the middle of the highlight. On the last prompt, press once and let the selector disappear. Click **Use This Timing**. Leaving early keeps Bluetooth shortcuts disabled.
-
-[DJI pairing guide](https://repair.dji.com/help/content?customId=01700007737&spaceId=17&re=CN&lang=zh-CN&documentType=&paperDocType=ARTICLE) · [Bluetooth](Docs/Calibration.md)
-
-</details>
-
-<a id="codex"></a>
-### Set up Codex
-
-DJI Mic → **dji-vibe-mic** → global dictation → cursor. Your client handles speech recognition (ASR) and inserts the text. Open **Device → Set Up Codex ↗**, then **Voice** in the [ChatGPT](https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app) desktop app.
-
-1. Under **General → Microphone**, select **dji-vibe-mic (Virtual)**. This sets the mic for both dictation and voice chat in ChatGPT. Keep your usual macOS input.
-2. Under **Dictation → Global dictation**, set the indented **Single-tap shortcut** to **⌃⌥D** (Control + Option + D). Press once to start and again to stop. Leave **Dictation in ChatGPT** and the hold-to-talk shortcut unchanged.
-
-In dji-vibe-mic, check that **Shortcuts → Dictate** also shows **⌃⌥D**.
-
-Try **Test Dictation** with Settings in front. Then focus a blank document before using the button. Return follows the active app’s behavior.
-
-**Privacy** · Audio flows only while a client reads the virtual mic. This app never saves or uploads audio, reads text or switches your default input.
-
-## Hardware and community
-
-**Mic Mini** is the reference model. **Mini 2** has experimental Bluetooth support. **Mini 2S, Mic, Mic 2 and Mic 3** can try the Mini protocol on compatible interfaces. Button and audio support still need hardware testing.
-
-- [More DJI microphones](https://github.com/Misakago/dji-vibe-mic/issues/5) · Test one transmitter in Practice. Share the model, firmware, connection type, button, audio and reconnect results. Issues and pull requests are welcome. Please omit recordings and device identifiers.
-- **Windows 11** · This project currently ships for macOS only. Help test the original Mic Mini with a [USB receiver](https://github.com/Misakago/dji-vibe-mic/issues/6) or over [direct Bluetooth](https://github.com/Misakago/dji-vibe-mic/issues/7). Two open-source forks explore receiver support on Windows — [HYAIPE](https://github.com/HYAIPE/dji-viber-mic/tree/4e1697301d8779942a7da21e3fe2fc1d74ae74ac) and [AugmentedCamel](https://github.com/AugmentedCamel/dji-vibe-mic/tree/4530602bc5ab2fd95d5ce81c6d7599c9c981176a/Windows). We’d love to have [@2217173240](https://github.com/2217173240) and other contributors help bring dji-vibe-mic to Windows.
-
-[Mac test results](Docs/Verification.md) · [Hardware checklist](Docs/Hardware.md)
-
-<a id="update"></a>
-## Update or uninstall
-
-The app checks daily. Choose **Device → Software Update → Update** or use Homebrew.
-
-```sh
-brew upgrade --cask dji-vibe-mic
-```
-
-Stop dictation and choose a different input in the dictation client. Uninstalling removes the app, login item and virtual input, keeping preferences.
-
-```sh
-brew uninstall --cask dji-vibe-mic
-```
-
-Use `brew uninstall --cask --zap dji-vibe-mic` to remove preferences too. macOS may continue listing the old device until the next restart.
-
-<a id="repair"></a>
-## Repair the dictation input
-
-| Status in Device | What to do |
+| | 状況 |
 | --- | --- |
-| dji-vibe-mic | Check that the client has selected dji-vibe-mic. |
-| In use · Silent | Check the pause state, transmitter connection and receiver permissions. |
-| Not loaded or Reload pending | The plug-in is installed. Stop playback, calls and recordings. Choose **Restart Audio…** and approve the brief interruption to audio in all apps, or restart your Mac later. No reinstall is needed. |
-| Missing, Damaged or Version mismatch | Stop dictation, run `brew reinstall --cask misakago/tap/dji-vibe-mic` and click Check Again. |
-| Unavailable | Click Check Again. If still unavailable, see [troubleshooting](Docs/Hardware.md). |
+| Omarchy | 4 系。3 系では動きません |
+| マイク | 初代 DJI Mic Mini を Bluetooth で直接つなぐ。ほかの機種は名前を認識してつなぎにいくだけの試験対応 |
+| USB レシーバー | 未対応 |
+| 音声入力 | Omarchy メニューの Setup > Dictation で選んだ Omarchy Dictation か Voxtype |
+| 表示 | 日本語のみ |
 
-<details>
-<summary>Diagnostics and sound output</summary>
+元の macOS 版の機能との比較は [Linux/FEATURES.md](Linux/FEATURES.md) にまとめています。
 
-In **Device → Diagnostics**, check the button source and the virtual mic signal. If the keyboard shortcut works but the button fails, exit Practice and check Accessibility and calibration.
+## 使い方
 
-**Device → Global dictation → Test Dictation** starts real global dictation. Keep the settings window active and gently tap the mic. The three checks look for a new Codex dictation bar, Core Audio confirming that Codex is using **dji-vibe-mic**, and a signal written to that input. They cannot verify the transcript. Your dictation client processes the audio.
+| 状態 | ボタン | 動作 |
+| --- | --- | --- |
+| 待機中 | 1 回押す | 画面下でマイク（音声入力）→ 紙飛行機（送信）→ 戻る矢印（取り消し）が順に光る |
+| 選択中 | 光っている間にもう 1 回押す | その操作を実行する。押さなければ何もしない |
+| 音声入力中 | 1 回押す | 音声入力を終了する |
+| 文字起こし中、画面ロック中 | 押す | 何もしない |
 
-The test leaves existing sessions alone. With permission, it can send ⌃⌥D or another Control–Option–letter shortcut. Otherwise, follow the keyboard prompt. Keep Settings in front. After about three seconds, or when you click **Stop Test**, the app checks that the same recording is active before sending the toggle once. It waits for the bar to disappear and Codex to release its input. If the stop is unconfirmed, use the shortcut only if dictation is still active.
+設定ファイルで `dictation_only = true` にすると、選択バーを出さず、1 回押すと開始、もう 1 回で終了します。
 
-**Bluetooth sound protection** is on by default. Even a short alert played through DJI can interrupt button reports. When macOS switches to DJI on connection, the app tries to restore your previous sound and alert outputs separately. If DJI was already selected at launch or your headphones are gone, check **Device → Sound Settings…** and choose a safe output. The app never guesses a speaker. To use another audio manager, turn off **Device → Diagnostics… → Protect Sound Output**.
+素早い 2 度押しは、マイクがレシーバー用に切り替わることがあるので避けてください。
 
-</details>
+送信は Enter、取り消しは Ctrl+Z です。端末では Ctrl+Z がプログラムを止めてしまうため、代わりに Ctrl+_ を送ります。選んでいる間にウィンドウが変わったときや、Omarchy メニューやパネルが開いているときは、キーを送りません。
 
-<details>
-<summary>Build from source</summary>
+## 実機での確認
 
-Run `./Scripts/build.sh` from the repository root. This builds both components without installing anything system-wide. To install the resulting build, run the following command.
+導入の前に、マイクのボタンの信号が読めるかを確かめるスクリプトです。マイクを Bluetooth で接続し、音声入力で録音していない状態で実行します。
 
 ```sh
-./build/Delivery.noindex/Deploy install /Applications "$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+/usr/bin/python3 Linux/dji_probe.py
 ```
 
-Remove a source build with `./build/Delivery.noindex/Deploy remove-source /Applications`. Manage Homebrew installations through Homebrew. Building requires neither Blender nor a separate codec download. See [testing and distribution](Docs/Distribution.md).
+## 導入と調整
 
-Run `./Scripts/verify.sh --full` in a Git checkout on your Mac to test the app, driver and installer locally.
+Omarchy 4 が必要です。音声入力は、Omarchy メニューの Setup > Dictation で選んだ Omarchy Dictation か Voxtype を使います。Omarchy 3 では動きません。
 
-</details>
+```sh
+git clone -b omarchy https://github.com/nktn/dji-vibe-mic
+cd dji-vibe-mic
+Linux/install.sh
+```
 
-## License and credits
+最初は、マイクをつないでボタンを 1 回押すと調整が始まります。画面の案内に沿って 7 回操作します。Bluetooth ではボタンの報告が遅れて届くため、その遅れを測っています。調整が終わるまで、ボタンでの操作は実行しません。
 
-**Independent open-source project.** No affiliation with or endorsement by DJI, OpenAI or Apple.
+調整はマイクごと、1 つの長さごとに保存します。途中で失敗したときは、何も保存しません。
 
-Original code is [MIT licensed](LICENSE). The app bundles [Google liblc3](Vendor/liblc3/UPSTREAM.txt) with its [Apache 2.0 license](Vendor/liblc3/LICENSE). The DJI plate on the icon and 3D model identifies the supported hardware. The MIT license does not cover third-party trademarks. All marks belong to their respective owners.
+削除は `Linux/install.sh remove` です。
 
-- Protocol and receiver references include [MicFlow](https://github.com/Lucas-learner/MicFlow) · [dji-mic-mini](https://github.com/josh-vincent/dji-mic-mini) · [mickey](https://github.com/shaanguan/mickey).
-- Receiver research by [taka-stack](https://github.com/Misakago/dji-vibe-mic/pull/1) · [JosssphZhou](https://github.com/JosssphZhou/dji-vibe-mic/tree/19999a68efb7a3e627e7ffb2cd94dfa71f75ffc3) · [Mic Control](https://miccontrol.app/blog/dji-receivers-same-usb-id/)
-- DJI Mic Mini 2 · [John15263](https://github.com/John15263/dji-vibe-mic/commit/eefa84fb1ba849228d4b52cfe9f49ecfa65455fb) · [bruiselea](https://github.com/bruiselea/dji-vibe-mic-mini2/blob/a76c1f260e905130b96c496f134266059bac19c8/Docs/Mini2.ja.md)
-- Thanks to [qzz0518](https://github.com/Misakago/dji-vibe-mic/pull/4) for diagnosing the Homebrew build issue with full Xcode.
+`install.sh` は次の設定も加えます。
+
+- リンクボタンで始めた音声入力にだけ、仮想マイク `dji_vibe_mic` を使わせます。Omarchy Dictation では録音を始めるたびに指定し、Voxtype ではそのサービスに設定します。ほかのアプリの設定は変えません。Omarchy Dictation では、キーボードで始めた音声入力は既定のマイクのままです。
+- Omarchy のシェルに、選択バーとバーのアイコンを出すプラグイン `nktn.dji-vibe-mic` を加えます。
+- `~/.config/omarchy/extensions/omarchy-menu.jsonc` に、DJI Mic の項目を加えます。削除すると元に戻ります。
+- DJI のマイクを通常の Bluetooth 音声機器から外します。通話用の音声接続が始まると、ボタンの信号が止まるためです。
+
+## 操作と設定
+
+選択バーとパネルの色、枠、角、文字は、使っている Omarchy のテーマに合わせて変わります。
+
+- **バーのマイクのアイコン**: クリックすると、今の状態と次にすること、ボタンでできる操作と送るキー、試す・調整・うまく動かないとき・設定に分けた操作が出ます。右クリックで待ち受けの一時停止と開始を切り替えます。バーからアイコンを外すと、プラグイン全体が止まり、選択バーも出なくなります。
+- **Omarchy メニューの Setup > DJI Mic**: 待ち受けを一時停止、試し押し、調整、音声入力をテスト、再接続、ログイン時に開く、設定ファイル。
+- **コマンド**: 下の表のとおりです。
+
+| コマンド | 内容 |
+| --- | --- |
+| `dji-vibe-mic status` | 状態と診断情報を表示する |
+| `dji-vibe-mic devices` | 使えるマイクとアドレスを表示する |
+| `dji-vibe-mic toggle-pause` | 待ち受けを一時停止、開始する |
+| `dji-vibe-mic practice` | キーを送らない試し押しを開始、完了する（10 分で自動終了） |
+| `dji-vibe-mic calibrate` / `cancel` / `reset-calibration` | 調整、キャンセル、クリアする |
+| `dji-vibe-mic test` | 音声入力をテストする。録音と音声のつながりを確かめる。文字は入力しない |
+| `dji-vibe-mic reconnect` | 再接続する |
+
+ログは `journalctl --user -u dji-vibe-mic -f` です。
+
+設定は `~/.config/dji-vibe-mic/config.toml` に書きます。保存するとすぐに反映します。書き間違いがあれば知らせて、前の設定のまま動き続けます。ファイルを消すと初期値に戻ります。
+
+```toml
+pace = "normal"                        # 1 拍の長さ。fast / normal / relaxed。変えたら調整し直す
+order = ["dictate", "send", "undo"]   # アクションの順序
+dictation_only = false                 # 音声入力のみ
+transmitter = ""                       # 使う送信機のアドレス。空なら自動選択
+gain_db = 6                            # 音量を上げる量。大きい音は割れないよう抑える
+
+[keys]
+send = "Return"
+undo = "ctrl+z"
+undo_terminal = "ctrl+underscore"
+```
+
+## テスト
+
+```sh
+python3 Linux/Tests/test_core.py
+python3 Linux/Tests/test_service.py   # 約 40 秒。模擬マイクでの通し確認
+```
+
+## ライセンスとクレジット
+
+元のアプリは [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) です。元のコードも、このフォークで加えた Omarchy 版のコードも [MIT](LICENSE) です。
+
+Omarchy 版は、音声の復号に Arch Linux のパッケージの [liblc3](https://github.com/google/liblc3)（Apache 2.0）を使います。リポジトリに含まれる [Vendor/liblc3](Vendor/liblc3/UPSTREAM.txt) は macOS 版のためのものです。
+
+DJI は各権利者の商標で、MIT ライセンスの対象外です。このプロジェクトは DJI とも Omarchy とも関係のない、非公式のものです。
