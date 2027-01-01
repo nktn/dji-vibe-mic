@@ -37,7 +37,7 @@ Panel {
   readonly property var actions: !status ? [] : status.dictation_only ? ["dictate"] : status.order
 
   function keyFor(action) {
-    if (action === "dictate") return "Voxtype"
+    if (action === "dictate") return status.dictation
     return status.keys[action].split("+").map(function(part) {
       return part.charAt(0).toUpperCase() + part.slice(1)
     }).join("+")
@@ -61,7 +61,7 @@ Panel {
     { section: "試す",
       glyph: "󰝁", label: status.practicing ? "試し押しを完了" : "試し押し", hint: "キーを送信せずに、ボタンの操作を練習する",
       ask: "practice", off: !linked },
-    { glyph: "󰙨", label: "音声入力をテスト", hint: "声が Voxtype まで届くか確かめる。文字は入力しない", ask: "test", off: !linked },
+    { glyph: "󰙨", label: "音声入力をテスト", hint: "声が音声入力まで届くか確かめる。文字は入力しない", ask: "test", off: !linked },
     status.state === "calibrating"
       ? { section: "調整", glyph: "󰜺", label: "調整をキャンセル", hint: "設定は変更されません", ask: "cancel" }
       : { section: "調整", glyph: "󰓾", label: status.delay === null ? "調整" : "再調整",

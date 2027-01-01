@@ -1,4 +1,4 @@
-"""常駐プログラムの本体。マイク、判定、画面、Voxtype をつなぐ。"""
+"""常駐プログラムの本体。マイク、判定、画面、音声入力をつなぐ。"""
 import json
 import queue
 import socket
@@ -173,7 +173,7 @@ class Service:
                 if action in (SEND, UNDO) and now() - asked > 170:
                     reason = "操作が時間切れ"
                 else:
-                    reason = desktop.perform(action, focus, self.config.keys)
+                    reason = desktop.perform(action, focus, self.config.keys, SOURCE)
             except (OSError, subprocess.SubprocessError) as error:
                 log(f"{action}: {error}")
                 reason = "操作に失敗しました"
@@ -289,7 +289,7 @@ class Service:
         self.interaction = Interaction(self, self.config.timing, now)
 
     def run_test(self):
-        """実際に録音を始め、Voxtype が仮想マイクを読み、音が届くかを確かめる。文字は入力しない。"""
+        """実際に録音を始め、音声入力が仮想マイクを読み、音が届くかを確かめる。文字は入力しない。"""
         if desktop.dictation_state() != "idle" or self.running or self.test or self.calibration:
             return {"error": "音声入力か調整が終わってから試してください"}
         if not self.connected or not self.microphone.ready or not self.decoder:
@@ -302,7 +302,7 @@ class Service:
 
     def _test(self, result):
         try:
-            desktop.dictation("start")
+            desktop.dictation("start", SOURCE)
             loud, deadline = 0, time.monotonic() + 6
             while time.monotonic() < deadline:
                 time.sleep(0.2)
@@ -310,7 +310,7 @@ class Service:
                     if not result["started"]:
                         deadline = time.monotonic() + 4
                     result["started"] = True
-                    result["reading"] |= desktop.voxtype_reads(SOURCE)
+                    result["reading"] |= desktop.dictation_reads(SOURCE)
                     # 完全な無音は 0。小さな音でも届いていれば数える。
                     loud = loud + 1 if result["reading"] and level(self.recent) > 0.05 else 0
                     result["signal"] |= loud >= 2
@@ -325,7 +325,7 @@ class Service:
                 desktop.dictation("cancel")
             except (OSError, subprocess.SubprocessError) as error:
                 log(f"テストの録音を止められません: {error}")
-            steps = (("started", "Voxtype の録音開始"), ("reading", "仮想マイクの読み取り"),
+            steps = (("started", "録音の開始"), ("reading", "仮想マイクの読み取り"),
                      ("signal", "音の検出"))
             missing = next((text for key, text in steps if not result[key]), None)
             self.last = f"音声入力をテスト: {f'{missing}を確認できません' if missing else '成功'}"
@@ -357,10 +357,11 @@ class Service:
             "reading": self.microphone.reading,
             "level": level(self.recent) if self.microphone.reading else 0,
             "delay": config.delay, "practicing": self.practicing, "paused": config.paused,
-            "warning": config.error or self.warning, "last": self.last, "withheld": self.withheld,
+            "warning": config.error or desktop.backend_problem() or self.warning, "last": self.last, "withheld": self.withheld,
             "reconnects": self.reconnects, "gaps": self.gaps,
             "audio_errors": self.microphone.failures, "shell": self.screen.connected,
             "dictation_only": config.dictation_only,
+            "dictation": desktop.BACKENDS.get(desktop.backend(), ""),
             "order": list(config.order), "keys": dict(config.keys),
             "devices": [[address, name] for address, name, _, _ in self.known],
         }

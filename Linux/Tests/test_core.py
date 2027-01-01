@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import fixtures
@@ -340,6 +341,34 @@ class RestTest(unittest.TestCase):
                 self.assertEqual((mark["at"], mark["width"], mark["opacity"]), (inside[0], 1, 1))
             if mark:
                 self.assertTrue(all(0 <= mark[k] <= 1 for k in ("width", "height", "fill", "opacity")))
+
+    def test_omarchy_dictation(self):
+        """Omarchy Dictation が選ばれていたら、仮想マイクを指定して Omarchy の命令で録音する。"""
+        calls, answers = [], {"dictate": "recording\n"}
+
+        def run(*command, timeout=5.0, env=None):
+            calls.append((command, (env or {}).get("PIPEWIRE_NODE")))
+            return answers.get(command[0], "")
+
+        with (mock.patch.object(desktop, "backend", lambda: "dictate"),
+              mock.patch.object(desktop, "backend_problem", lambda: ""),
+              mock.patch.object(desktop, "run", run)):
+            with mock.patch.object(desktop, "dictate_pid", lambda: None):
+                self.assertEqual(desktop.dictation_state(), "idle")
+            with mock.patch.object(desktop, "dictate_pid", lambda: 7):
+                self.assertEqual(desktop.dictation_state(), "recording")
+                answers["dictate"] = "idle\n"  # 録音は終わったが、まだ文字を入力している
+                self.assertEqual(desktop.dictation_state(), "busy")
+            calls.clear()
+            self.assertIsNone(desktop.perform(DICTATE, None, {}, "dji_vibe_mic"))
+            desktop.dictation("stop", "dji_vibe_mic")
+            desktop.dictation("cancel")
+            self.assertEqual(calls, [(("omarchy-dictation", "start"), "dji_vibe_mic"),
+                                     (("omarchy-dictation", "stop"), "dji_vibe_mic"),
+                                     (("dictate", "cancel"), None)])
+        with mock.patch.object(desktop, "backend", lambda: "superwhisper"):
+            self.assertIn("対応していません", desktop.backend_problem())
+            self.assertRaises(OSError, desktop.dictation, "start")
 
     def test_keys(self):
         keys = {"send": "Return", "undo": "ctrl+z", "undo_terminal": "ctrl+underscore"}

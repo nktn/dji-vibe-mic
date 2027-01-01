@@ -1,6 +1,6 @@
 # Omarchy 4 版（開発中）
 
-初代 DJI Mic Mini を Bluetooth で直接つなぎ、リンクボタンで Voxtype の音声入力、送信、取り消しを操作します。
+初代 DJI Mic Mini を Bluetooth で直接つなぎ、リンクボタンで音声入力、送信、取り消しを操作します。
 
 元の macOS 版との違いは [FEATURES.md](FEATURES.md) にまとめています。
 
@@ -23,7 +23,7 @@
 
 ## 実機での確認
 
-マイクを Bluetooth で接続し、Voxtype で録音していない状態で実行します。
+マイクを Bluetooth で接続し、音声入力で録音していない状態で実行します。
 
 ```sh
 /usr/bin/python3 dji_probe.py
@@ -31,7 +31,7 @@
 
 ## 導入と調整
 
-Omarchy 4 と、音声入力に選んだ Voxtype が必要です。Omarchy 3 では動きません。
+Omarchy 4 が必要です。音声入力は、Omarchy メニューの Setup > Dictation で選んだ Omarchy Dictation か Voxtype を使います。Omarchy 3 では動きません。
 
 ```sh
 ./install.sh
@@ -45,7 +45,7 @@ Omarchy 4 と、音声入力に選んだ Voxtype が必要です。Omarchy 3 で
 
 `install.sh` は次の設定も加えます。
 
-- Voxtype のサービスにだけ、仮想マイク `dji_vibe_mic` を使わせます。ほかのアプリの設定は変えません。
+- リンクボタンで始めた音声入力にだけ、仮想マイク `dji_vibe_mic` を使わせます。Omarchy Dictation では録音を始めるたびに指定し、Voxtype ではそのサービスに設定します。ほかのアプリの設定は変えません。Omarchy Dictation では、キーボードで始めた音声入力は既定のマイクのままです。
 - Omarchy のシェルに、選択バーとバーのアイコンを出すプラグイン `nktn.dji-vibe-mic` を加えます。
 - `~/.config/omarchy/extensions/omarchy-menu.jsonc` に、DJI Mic の項目を加えます。削除すると元に戻ります。
 - DJI のマイクを通常の Bluetooth 音声機器から外します。通話用の音声接続が始まると、ボタンの信号が止まるためです。
@@ -65,7 +65,7 @@ Omarchy 4 と、音声入力に選んだ Voxtype が必要です。Omarchy 3 で
 | `dji-vibe-mic toggle-pause` | 待ち受けを一時停止、開始する |
 | `dji-vibe-mic practice` | キーを送らない試し押しを開始、完了する（10 分で自動終了） |
 | `dji-vibe-mic calibrate` / `cancel` / `reset-calibration` | 調整、キャンセル、クリアする |
-| `dji-vibe-mic test` | 音声入力をテストする。Voxtype の録音と音声のつながりを確かめる。文字は入力しない |
+| `dji-vibe-mic test` | 音声入力をテストする。録音と音声のつながりを確かめる。文字は入力しない |
 | `dji-vibe-mic reconnect` | 再接続する |
 
 ログは `journalctl --user -u dji-vibe-mic -f` です。

@@ -72,8 +72,8 @@ if ! command -v omarchy-plugin-enable >/dev/null; then
   echo "Omarchy 4 が必要です。" >&2
   exit 1
 fi
-if ! command -v voxtype >/dev/null; then
-  echo "先に Voxtype を入れてください: omarchy default dictation voxtype" >&2
+if ! omarchy-default-dictation >/dev/null 2>&1; then
+  echo "先に音声入力を選んでください: Omarchy メニューの Setup > Dictation" >&2
   exit 1
 fi
 
@@ -86,7 +86,7 @@ if ((${#missing[@]})); then
   sudo pacman -S --needed "${missing[@]}"
 fi
 
-mkdir -p "$app" "${unit%/*}" "${voxtype%/*}" "${bluetooth%/*}" "${launcher%/*}" "${plugin%/*}"
+mkdir -p "$app" "${unit%/*}" "${bluetooth%/*}" "${launcher%/*}" "${plugin%/*}"
 rm -rf "$app/dji_vibe_mic"
 cp -r dji_vibe_mic "$app/"
 cp dji-vibe-mic.service "$unit"
@@ -100,11 +100,15 @@ cd "$HOME/.local/share/dji-vibe-mic" && exec /usr/bin/python3 -m dji_vibe_mic "$
 SH
 chmod +x "$launcher"
 
-# Voxtype にだけ仮想マイクを使わせる。仮想マイクがないときは既定のマイクになる。
-cat > "$voxtype" <<'CONF'
+# Voxtype は常駐するので、そのサービスにだけ仮想マイクを使わせる。仮想マイクがないときは既定の
+# マイクになる。Omarchy Dictation は録音のたびに起動されるので、常駐プログラムが毎回指定する。
+if command -v voxtype >/dev/null; then
+  mkdir -p "${voxtype%/*}"
+  cat > "$voxtype" <<'CONF'
 [Service]
 Environment=PIPEWIRE_NODE=dji_vibe_mic
 CONF
+fi
 
 # 通話用の音声接続が始まるとボタンの信号が止まるため、DJI マイクを通常の音声機器から外す。
 cat > "$bluetooth" <<'CONF'

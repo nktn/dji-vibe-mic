@@ -1,4 +1,4 @@
-"""Voxtype、Hyprland、キー入力とのやりとり。"""
+"""音声入力 (Omarchy Dictation か Voxtype)、Hyprland、キー入力とのやりとり。"""
 import json
 import os
 import re
@@ -17,16 +17,55 @@ KEYBOARD_LAYERS = {"omarchy-menu", "omarchy-keyboard-panel", "omarchy-clipboard"
 TERMINALS = ("ghostty", "alacritty", "kitty", "foot", "wezterm", "xterm", "konsole", "terminal")
 
 
-def run(*command, timeout=5.0):
+def run(*command, timeout=5.0, env=None):
     done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, timeout=timeout)
+                          text=True, timeout=timeout, env=env)
     if done.returncode:
         raise OSError(f"{command[0]}: {done.stderr.strip()[-200:] or done.returncode}")
     return done.stdout
 
 
+BACKENDS = {"dictate": "Omarchy Dictation", "voxtype": "Voxtype"}
+
+
+def backend():
+    """Omarchy で選ばれている音声入力。選ばれていなければ、入っているものを使う。"""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        chosen = (config / "omarchy/defaults/dictation").read_text().split()[0]
+    except (OSError, IndexError):
+        chosen = next((name for name in BACKENDS if shutil.which(name)), "")
+    return chosen
+
+
+def backend_problem():
+    """音声入力を使えない理由。使えるなら空。"""
+    chosen = backend()
+    if chosen not in BACKENDS:
+        return (f"音声入力 {chosen} には対応していません" if chosen else
+                "音声入力が選ばれていません。Omarchy メニューの Setup > Dictation で選んでください")
+    return "" if shutil.which(chosen) else f"{BACKENDS[chosen]} が入っていません"
+
+
+def dictate_pid():
+    """動いている Omarchy Dictation のプロセス。文字を入力し終えると、いなくなる。"""
+    try:
+        with open(RUNTIME / "dictate.lock", "rb") as lock:
+            pid = int.from_bytes(lock.read(4), "little")
+        return pid if Path(f"/proc/{pid}/comm").read_text().strip() == "dictate" else None
+    except (OSError, ValueError):
+        return None
+
+
 def dictation_state():
-    """Voxtype の状態ファイルを読む。読めないときは止まっているとみなす。"""
+    """idle、recording、busy (文字起こし中)。分からないときは止まっているとみなす。"""
+    if backend() == "dictate":
+        if not dictate_pid():
+            return "idle"
+        try:
+            return "recording" if run("dictate", "status").strip() == "recording" else "busy"
+        except (OSError, subprocess.SubprocessError):
+            return "busy"
     try:
         state = (RUNTIME / "voxtype/state").read_text().strip()
     except OSError:
@@ -36,8 +75,22 @@ def dictation_state():
     return "idle" if state in ("", "idle", "stopped") else "busy"
 
 
-def dictation(command):
-    """start、stop、cancel。start と stop は Omarchy の処理があればそちらに任せる。"""
+def dictation(command, source=None):
+    """start、stop、cancel。source は、録音に使わせる入力の名前。"""
+    problem = backend_problem()
+    if problem:
+        raise OSError(problem)
+    if backend() == "dictate":
+        if command == "cancel":
+            run("dictate", "cancel")
+            return
+        # Omarchy Dictation は常駐せず、毎回ここから起動される。入力を環境変数で渡すので、
+        # ボタンで始めた録音だけが仮想マイクを使い、キーボードで始めた録音は既定のマイクのまま。
+        env = dict(os.environ)
+        if source:
+            env["PIPEWIRE_NODE"] = source
+        run("omarchy-dictation", command, env=env)
+        return
     adapter = "omarchy-dictation-voxtype"
     if command != "cancel" and shutil.which(adapter):
         run(adapter, command)
@@ -45,14 +98,14 @@ def dictation(command):
         run("voxtype", "record", command)
 
 
-def voxtype_reads(source):
-    """Voxtype が、指定した入力から録音しているか。"""
+def dictation_reads(source):
+    """音声入力のプログラムが、指定した入力から録音しているか。"""
     index = next((line.split("\t")[0] for line in run("pactl", "list", "short", "sources").splitlines()
                   if line.split("\t")[1] == source), None)
     if index is None:
         return False
     for block in run("env", "LC_ALL=C", "pactl", "list", "source-outputs").split("\n\n"):
-        if re.search(rf"^\s*Source: {index}$", block, re.M) and "voxtype" in block.lower():
+        if re.search(rf"^\s*Source: {index}$", block, re.M) and backend() in block.lower():
             return True
     return False
 
@@ -135,10 +188,10 @@ def key_command(action, window_class, keys):
     return command
 
 
-def perform(action, focus, keys):
+def perform(action, focus, keys, source=None):
     """実行できたら None、できなければ画面に出す理由を返す。"""
     if action in (DICTATE, "stop"):
-        dictation("start" if action == DICTATE else "stop")
+        dictation("start" if action == DICTATE else "stop", source)
         return None
     assert action in (SEND, UNDO)
     if not focus:

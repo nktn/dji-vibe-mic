@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 folder = tempfile.TemporaryDirectory()
 ROOT = Path(folder.name)
+os.environ["XDG_CONFIG_HOME"] = folder.name
 os.environ["XDG_RUNTIME_DIR"] = folder.name
 os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
 os.environ["PATH"] = f"{ROOT}/bin:/usr/bin:/bin"
