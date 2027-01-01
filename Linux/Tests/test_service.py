@@ -225,7 +225,10 @@ class ServiceTest(unittest.TestCase):
             play("0" * 11)
             # 音が届くかのテストは、文字を入力せずに取り消す。
             ask("test")
-            play("0" * 11)
+            for _ in range(40):  # 終わるまでの時間は、機械の混み具合で変わる
+                play("0" * 3)
+                if not ask("status")["last"].startswith("テスト中"):
+                    break
             self.assertEqual(ask("status")["last"], "音声入力をテスト: 成功")
             self.assertEqual(calls(), ["voxtype record start", "voxtype record cancel"])
             # 音声入力のみのモードでは、1 回押すだけで始まり、もう 1 回で止まる。
