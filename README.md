@@ -2,7 +2,7 @@
 
 DJI Mic Mini のリンクボタン 1 つで、音声入力、送信、取り消しを選べるようにします。[Omarchy](https://omarchy.org) 4（Hyprland）用です。
 
-これは、macOS 用の [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) を Omarchy で使えるようにしたフォークです。ボタンの信号の読み方、選び方の判定、調整の手順は元のアプリから移植し、画面は Omarchy のシェルに合わせて作り直しました。コードは [Linux](Linux) にあります。macOS 版の使い方は元のリポジトリを見てください。このブランチに残っている [README.ja.md](README.ja.md) などの各言語のファイルは、元の macOS 版の説明のままです。
+これは、macOS 用の [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) を Omarchy で使えるようにしたフォークです。ボタンの信号の読み方、選び方の判定、調整の手順は元のアプリから移植し、画面は Omarchy のシェルに合わせて作り直しました。コードは [Linux](Linux) にあります。macOS 版は元のリポジトリを見てください。
 
 > [!WARNING]
 > **実機ではまだ動作を確かめていません。** 模擬のマイクを使った自動テストと、Omarchy 4.6.3 のシェルを手元で動かした表示の確認までです。Hyprland 上での動作、本物のマイクとの接続、音声入力へのマイクの受け渡しは未確認です。
