@@ -1,4 +1,0 @@
-"NSBluetoothAlwaysUsageDescription" = "DJI Mic의 페어링 버튼을 감지합니다. 받아쓰기 마이크가 사용 중일 때만 오디오를 디코딩합니다.";
-"NSMicrophoneUsageDescription" = "받아쓰기 마이크가 사용 중이고 USB 오디오가 필요할 때만 연결된 DJI 수신기에서 읽습니다. 내장 마이크는 사용하지 않습니다.";
-"NSAccessibilityUsageDescription" = "송신기 버튼을 누르면 단축키를 보냅니다. 활성 윈도우나 입력 포커스가 바뀌면 동작을 취소합니다.";
-"NSInputMonitoringUsageDescription" = "DJI USB 수신기를 통해 송신기의 페어링 버튼 입력을 감지합니다.";

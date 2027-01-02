@@ -1,4 +1,0 @@
-"NSBluetoothAlwaysUsageDescription" = "Listen for the DJI Mic pairing button. Audio is decoded only when the dictation mic is in use.";
-"NSMicrophoneUsageDescription" = "Receive USB audio from the connected DJI receiver only when the dictation mic is in use. The built-in microphone is never used.";
-"NSAccessibilityUsageDescription" = "Send shortcuts when you press the transmitter button. Cancel the action if the active window or keyboard focus changes.";
-"NSInputMonitoringUsageDescription" = "Detect presses of the transmitter’s pairing button through the DJI USB receiver.";

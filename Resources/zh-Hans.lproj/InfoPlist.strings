@@ -1,4 +1,0 @@
-"NSBluetoothAlwaysUsageDescription" = "监听 DJI Mic 配对键，仅在虚拟麦克风被使用时解码声音。";
-"NSMicrophoneUsageDescription" = "仅在虚拟麦克风被使用且需要 USB 音频时读取已连接的 DJI 接收器，不使用内置麦克风。";
-"NSAccessibilityUsageDescription" = "按下发射器配对键时发送快捷键。若前台窗口或输入焦点改变，会取消操作。";
-"NSInputMonitoringUsageDescription" = "通过 DJI USB 接收器识别发射器上的配对键。";

@@ -1,9 +1,10 @@
 """公開済みの状態バイトから、マイクが送るのと同じ形のデータを作る。実際の声は含まない。"""
 import ctypes
+import ctypes.util
 import math
-import subprocess
+import os
 import sys
-import tempfile
+import unittest
 from pathlib import Path
 
 LINUX = Path(__file__).resolve().parents[1]
@@ -35,19 +36,12 @@ def packets(stream, group=5, voice=lambda _: bytes(111)):
     return out
 
 
-_built = None
-
-
 def liblc3():
-    """同梱の liblc3 をテスト用にビルドする。"""
-    global _built
-    if not _built:
-        source = LINUX.parent / "Vendor/liblc3"
-        _built = tempfile.mkdtemp() + "/liblc3.so"
-        subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-std=c11", f"-I{source}/include",
-                        f"-I{source}/src", *map(str, sorted((source / "src").glob("*.c"))),
-                        "-lm", "-o", _built], check=True, capture_output=True)
-    return _built
+    """テストに使う liblc3。環境変数 LIBLC3 で別の場所のものを指定できる。"""
+    path = os.environ.get("LIBLC3") or ctypes.util.find_library("lc3")
+    if not path:
+        raise unittest.SkipTest("liblc3 がありません (sudo pacman -S liblc3)")
+    return path
 
 
 def sine():

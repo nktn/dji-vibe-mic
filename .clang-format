@@ -1,8 +1,0 @@
-BasedOnStyle: LLVM
-IndentWidth: 4
-ColumnLimit: 115
-IndentCaseLabels: true
-PointerAlignment: Right
-AllowShortFunctionsOnASingleLine: InlineOnly
-AllowShortIfStatementsOnASingleLine: WithoutElse
-SortIncludes: Never

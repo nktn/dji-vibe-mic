@@ -2,7 +2,7 @@
 
 DJI Mic Mini のリンクボタン 1 つで、音声入力、送信、取り消しを選べるようにします。[Omarchy](https://omarchy.org) 4（Hyprland）用です。
 
-これは、macOS 用の [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) を Omarchy で使えるようにしたフォークです。ボタンの信号の読み方、選び方の判定、調整の手順は元のアプリから移植し、画面は Omarchy のシェルに合わせて作り直しました。コードは [Linux](Linux) にあります。macOS 版は元のリポジトリを見てください。
+これは、macOS 用の [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) を Omarchy で使えるようにしたフォークです。ボタンの信号の読み方、選び方の判定、調整の手順は元のアプリから移植し、画面は Omarchy のシェルに合わせて作り直しました。このブランチには Omarchy 版のコードだけを置いていて、[Linux](Linux) にあります。macOS 版のコードと説明は、元のリポジトリを見てください。
 
 > [!WARNING]
 > **実機ではまだ動作を確かめていません。** 模擬のマイクを使った自動テストと、Omarchy 4.6.3 のシェルを手元で動かした表示の確認までです。Hyprland 上での動作、本物のマイクとの接続、音声入力へのマイクの受け渡しは未確認です。
@@ -108,7 +108,7 @@ undo_terminal = "ctrl+underscore"
 ## テスト
 
 ```sh
-python3 Linux/Tests/test_core.py
+python3 Linux/Tests/test_core.py      # 音声の復号の確認には liblc3 が必要
 python3 Linux/Tests/test_service.py   # 約 40 秒。模擬マイクでの通し確認
 ```
 
@@ -116,6 +116,6 @@ python3 Linux/Tests/test_service.py   # 約 40 秒。模擬マイクでの通し
 
 元のアプリは [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) です。元のコードも、このフォークで加えた Omarchy 版のコードも [MIT](LICENSE) です。
 
-Omarchy 版は、音声の復号に Arch Linux のパッケージの [liblc3](https://github.com/google/liblc3)（Apache 2.0）を使います。リポジトリに含まれる [Vendor/liblc3](Vendor/liblc3/UPSTREAM.txt) は macOS 版のためのものです。
+マイクから届く音声の復号には、Arch Linux のパッケージの [liblc3](https://github.com/google/liblc3)（Apache 2.0）を使います。このリポジトリには含めていません。
 
 DJI は各権利者の商標で、MIT ライセンスの対象外です。このプロジェクトは DJI とも Omarchy とも関係のない、非公式のものです。
