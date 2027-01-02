@@ -55,12 +55,12 @@ if [[ ${1:-} == "remove" ]]; then
   systemctl --user disable --now dji-vibe-mic.service || true
   rm -f "$unit" "$voxtype" "$bluetooth" "$launcher"
   rm -rf "$app/dji_vibe_mic" "$plugin"
+  rmdir "$app" 2>/dev/null || true
   omarchy-shell -q shell rescanPlugins || true
   if [[ -f $menu ]]; then
     current=$(menu_without_entries)
     printf '%s\n' "$current" >"$menu"
   fi
-  rmdir "$app" 2>/dev/null || true
   if [[ -f $udev ]]; then
     echo "USB レシーバー用の設定を消します。"
     sudo rm -f "$udev" && sudo udevadm control --reload || true
@@ -83,7 +83,7 @@ if ! omarchy-default-dictation >/dev/null 2>&1; then
 fi
 
 missing=()
-for package in python liblc3 libpulse pipewire-pulse bluez-utils wtype; do
+for package in gcc liblc3 libpulse pipewire-pulse bluez-utils wtype; do
   pacman -Q "$package" &>/dev/null || missing+=("$package")
 done
 if ((${#missing[@]})); then
@@ -91,19 +91,16 @@ if ((${#missing[@]})); then
   sudo pacman -S --needed "${missing[@]}"
 fi
 
-mkdir -p "$app" "${unit%/*}" "${bluetooth%/*}" "${launcher%/*}" "${plugin%/*}"
-rm -rf "$app/dji_vibe_mic"
-cp -r dji_vibe_mic "$app/"
+mkdir -p "${unit%/*}" "${bluetooth%/*}" "${launcher%/*}" "${plugin%/*}"
+echo "ビルドしています (1 分ほどかかります)…"
+./build.sh "$launcher.new"
+mv "$launcher.new" "$launcher"
+rm -rf "$app/dji_vibe_mic"  # Python で動いていた以前の版
+rmdir "$app" 2>/dev/null || true
 cp dji-vibe-mic.service "$unit"
 rm -rf "$plugin"
 cp -r plugin "$plugin"
 add_menu
-
-cat > "$launcher" <<'SH'
-#!/bin/sh
-cd "$HOME/.local/share/dji-vibe-mic" && exec /usr/bin/python3 -m dji_vibe_mic "$@"
-SH
-chmod +x "$launcher"
 
 # Voxtype は常駐するので、そのサービスにだけ仮想マイクを使わせる。仮想マイクがないときは既定の
 # マイクになる。Omarchy Dictation は録音のたびに起動されるので、常駐プログラムが毎回指定する。

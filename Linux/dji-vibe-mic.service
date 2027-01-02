@@ -4,8 +4,7 @@ PartOf=graphical-session.target
 After=graphical-session.target pipewire-pulse.service
 
 [Service]
-WorkingDirectory=%h/.local/share/dji-vibe-mic
-ExecStart=/usr/bin/python3 -m dji_vibe_mic run
+ExecStart=%h/.local/bin/dji-vibe-mic run
 Restart=on-failure
 RestartSec=5
 
