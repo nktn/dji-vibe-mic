@@ -1,6 +1,8 @@
 """模擬マイクから Voxtype とキー入力までを、実際の時間で通しで確かめる (約 20 秒ずつ)。"""
+import errno
 import json
 import os
+import queue
 import socket
 import tempfile
 import threading
@@ -113,6 +115,7 @@ class ServiceTest(unittest.TestCase):
         microphone, sent = Microphone(), [0]
         service = Service(config, Shell(), Decoder(), microphone,
                           devices=lambda: [(ADDRESS, "DJI Mic Mini", bool(waiting), 80)],
+                          receivers=lambda: [],
                           connect=lambda address: waiting.pop(0))
         server = control.listen(service.handle, service.watch)
         statuses = []
@@ -165,6 +168,121 @@ class ServiceTest(unittest.TestCase):
             server.close()
             for ends in links:
                 ends[0].close()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+
+    def test_receiver(self):
+        """USB レシーバー。ボタンは押した、離したの変化だけが届き、調整は要らない。"""
+        log = ROOT / "calls"
+        log.write_text("")
+        (ROOT / "voxtype").mkdir(exist_ok=True)
+        for name in ("config.toml", "state.json"):
+            (ROOT / name).unlink(missing_ok=True)
+        state = ROOT / "voxtype/state"
+        state.write_text("idle")
+        script("voxtype", f'echo "voxtype $*" >> {log}\n'
+               f'case $2 in start) echo recording;; *) echo idle;; esac > {state}\n')
+        script("wtype", f'echo "wtype $*" >> {log}\n')
+        WINDOW["class"] = "code"
+        edges, plugged, captures = queue.Queue(), [True], []
+
+        class Buttons:
+            def __init__(self, path): self.path = path
+            def close(self): pass
+
+            def read(self, timeout):
+                if not plugged[0]:
+                    raise OSError(errno.ENODEV, "No such device")
+                try:
+                    return [edges.get(timeout=timeout)]
+                except queue.Empty:
+                    return []
+
+        class Capture:
+            def __init__(self, source): captures.append(source)
+            def read(self): return b"\x00\x10" * 480
+            def close(self): captures.append("closed")
+
+        microphone = Microphone()
+        microphone.wanted = lambda: state.read_text().strip() == "recording"
+        config = Config(ROOT / "config.toml", ROOT / "state.json")
+        service = Service(config, Shell(), None, microphone, devices=lambda: [],
+                          receivers=lambda: [("/dev/input/event9", "DJI Mic Mini レシーバー", True)] * plugged[0],
+                          buttons=Buttons, source=lambda: "alsa_input.usb-DJI", capture=Capture)
+        server = control.listen(service.handle, service.watch)
+        statuses = []
+        shell(statuses)
+        thread = threading.Thread(target=service.run)
+        thread.start()
+        clock = lambda: int(time.monotonic() * 1000)
+        calls = lambda: log.read_text().splitlines()
+
+        def press(hold=0.08):
+            edges.put((True, clock()))
+            time.sleep(hold)
+            edges.put((False, clock()))
+
+        def choose(action):
+            low, high = service.interaction.timing.window(action)
+            press()
+            time.sleep((low + high) / 2000 - 0.08)
+            press()
+            time.sleep(0.45)
+
+        def status():
+            return control.ask("status")
+
+        try:
+            for _ in range(40):
+                if status()["link"] == "receiver":
+                    break
+                time.sleep(0.1)
+            # 調整なしで、すぐに使える。1 つが光る時間は Bluetooth より短い。
+            self.assertEqual((status()["state"], status()["text"]), ("ready", "レシーバー接続済み"))
+            self.assertEqual(service.interaction.timing.window(SEND), (1200, 1700))
+            self.assertIn("error", control.ask("calibrate"))
+            time.sleep(1.1)  # つないだ直後は、静かな時間を待つ
+            choose(SEND)
+            self.assertEqual(calls(), ["wtype -k Return"])
+            choose(DICTATE)
+            self.assertEqual(calls()[1:], ["voxtype record start"])
+            time.sleep(0.3)
+            self.assertEqual(captures, ["alsa_input.usb-DJI"])  # 録音中だけレシーバーの音声を読む
+            self.assertGreater(microphone.written, 5)
+            self.assertGreater(status()["level"], 0)
+            time.sleep(0.3)
+            press()  # 音声入力中は、1 回押すだけで止まる
+            time.sleep(0.5)
+            self.assertEqual(calls()[2:], ["voxtype record stop"])
+            self.assertEqual(captures[1:], ["closed"])
+            # 1 回押しただけなら、何もせずに消える。
+            press()
+            time.sleep(service.interaction.timing.duration / 1000 + 0.3)
+            self.assertEqual(calls()[3:], [])
+            self.assertFalse(service.screen.visible)
+            choose(UNDO)
+            self.assertEqual(calls()[3:], ["wtype -M ctrl -k z -m ctrl"])
+            # 長押しは受け付けない。
+            press(hold=0.9)
+            time.sleep(0.3)
+            self.assertFalse(service.screen.visible)
+            # 抜くと未接続になり、挿し直すと戻る。
+            plugged[0] = False
+            for _ in range(40):
+                if status()["link"] == "":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(status()["link"], "")
+            plugged[0] = True
+            for _ in range(60):
+                if status()["link"] == "receiver":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(status()["link"], "receiver")
+        finally:
+            service.stop()
+            server.shutdown(socket.SHUT_RDWR)
+            server.close()
             thread.join(5)
         self.assertFalse(thread.is_alive())
 

@@ -5,7 +5,7 @@ DJI Mic Mini のリンクボタン 1 つで、音声入力、送信、取り消�
 これは、macOS 用の [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic) を Omarchy で使えるようにしたフォークです。ボタンの信号の読み方、選び方の判定、調整の手順は元のアプリから移植し、画面は Omarchy のシェルに合わせて作り直しました。このブランチには Omarchy 版のコードだけを置いていて、[Linux](Linux) にあります。macOS 版のコードと説明は、元のリポジトリを見てください。
 
 > [!WARNING]
-> **実機ではまだ動作を確かめていません。** 模擬のマイクを使った自動テストと、Omarchy 4.6.3 のシェルを手元で動かした表示の確認までです。Hyprland 上での動作、本物のマイクとの接続、音声入力へのマイクの受け渡しは未確認です。
+> **実機ではまだ動作を確かめていません。** 模擬のマイクを使った自動テストと、Omarchy 4.6.3 のシェルを手元で動かした表示の確認までです。Hyprland 上での動作、本物のマイクやレシーバーとの接続、音声入力へのマイクの受け渡しは未確認です。
 
 <p align="center">
   <img src="Linux/screens/selector.png" width="62%" alt="画面の下に出る選択バー。マイク、紙飛行機、戻る矢印が順に光る">&nbsp;
@@ -18,7 +18,7 @@ DJI Mic Mini のリンクボタン 1 つで、音声入力、送信、取り消�
 | --- | --- |
 | Omarchy | 4 系。3 系では動きません |
 | マイク | 初代 DJI Mic Mini を Bluetooth で直接つなぐ。ほかの機種は名前を認識してつなぎにいくだけの試験対応 |
-| USB レシーバー | 未対応 |
+| USB レシーバー | 初代 Mic Mini のレシーバー（DMMR01）。モバイルレシーバーなどほかのレシーバーは試験対応 |
 | 音声入力 | Omarchy メニューの Setup > Dictation で選んだ Omarchy Dictation か Voxtype |
 | 表示 | 日本語のみ |
 
@@ -38,6 +38,17 @@ DJI Mic Mini のリンクボタン 1 つで、音声入力、送信、取り消�
 素早い 2 度押しは、マイクがレシーバー用に切り替わることがあるので避けてください。
 
 送信は Enter、取り消しは Ctrl+Z です。端末では Ctrl+Z がプログラムを止めてしまうため、代わりに Ctrl+_ を送ります。選んでいる間にウィンドウが変わったときや、Omarchy メニューやパネルが開いているときは、キーを送りません。
+
+## USB レシーバーでつなぐ
+
+送信機とペアリングしたレシーバーを、USB でパソコンにつなぎます。つなぐだけで使え、調整は要りません。ボタンの信号が遅れずに届くので、1 つが光る時間は Bluetooth より短くなります。
+
+- 送信機が Bluetooth でもつながっているときは、初期設定では Bluetooth を使います。設定ファイルの `connection` で、レシーバー優先やレシーバーのみに変えられます。
+- レシーバーのボタンは音量キーとして届きます。待ち受けている間はこのプログラムだけが受け取るので、音量は変わりません。一時停止中は、音量キーとして働きます。
+- 音声は、レシーバーのマイク入力を仮想マイク `dji_vibe_mic` に流します。音量は上げません。
+- 動作を確かめていないレシーバーは、つなぐたびに「試し押し」でリンクボタンを 1 回押すまで、操作を実行しません。
+
+**レシーバーは実物で一度も確かめていません。** 元のアプリのコードをもとに書いたものです。
 
 ## 実機での確認
 
@@ -68,6 +79,7 @@ Linux/install.sh
 - リンクボタンで始めた音声入力にだけ、仮想マイク `dji_vibe_mic` を使わせます。Omarchy Dictation では録音を始めるたびに指定し、Voxtype ではそのサービスに設定します。ほかのアプリの設定は変えません。Omarchy Dictation では、キーボードで始めた音声入力は既定のマイクのままです。
 - Omarchy のシェルに、選択バーとバーのアイコンを出すプラグイン `nktn.dji-vibe-mic` を加えます。
 - `~/.config/omarchy/extensions/omarchy-menu.jsonc` に、DJI Mic の項目を加えます。削除すると元に戻ります。
+- USB レシーバーのボタンを読めるように、`/etc/udev/rules.d/70-dji-vibe-mic.rules` を置きます。このときだけ管理者のパスワードを聞かれます。
 - DJI のマイクを通常の Bluetooth 音声機器から外します。通話用の音声接続が始まると、ボタンの信号が止まるためです。
 
 ## 操作と設定
@@ -81,7 +93,7 @@ Linux/install.sh
 | コマンド | 内容 |
 | --- | --- |
 | `dji-vibe-mic status` | 状態と診断情報を表示する |
-| `dji-vibe-mic devices` | 使えるマイクとアドレスを表示する |
+| `dji-vibe-mic devices` | 使えるマイクとアドレス、レシーバーを表示する |
 | `dji-vibe-mic toggle-pause` | 待ち受けを一時停止、開始する |
 | `dji-vibe-mic practice` | キーを送らない試し押しを開始、完了する（10 分で自動終了） |
 | `dji-vibe-mic calibrate` / `cancel` / `reset-calibration` | 調整、キャンセル、クリアする |
@@ -96,6 +108,7 @@ Linux/install.sh
 pace = "normal"                        # 1 拍の長さ。fast / normal / relaxed。変えたら調整し直す
 order = ["dictate", "send", "undo"]   # アクションの順序
 dictation_only = false                 # 音声入力のみ
+connection = "bluetooth_first"         # 接続方法。receiver_first / bluetooth / receiver
 transmitter = ""                       # 使う送信機のアドレス。空なら自動選択
 gain_db = 6                            # 音量を上げる量。大きい音は割れないよう抑える
 

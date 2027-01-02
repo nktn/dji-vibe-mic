@@ -48,7 +48,11 @@ Panel {
     if (!status) return "常駐プログラムが動いていません。下の「起動する」で始めます。"
     if (state_ === "paused") return "ボタンを押しても何も起きません。右上のスイッチで待ち受けを開始します。"
     if (state_ === "calibrating") return "画面下の案内に沿って、送信機のリンクボタンを押してください。"
-    if (state_ === "waiting") return "送信機の電源を入れ、Bluetooth で接続してください。"
+    if (state_ === "waiting") return status.connection === "receiver"
+      ? "送信機とペアリングしたレシーバーを、USB でつないでください。"
+      : status.connection === "bluetooth" ? "送信機の電源を入れ、Bluetooth で接続してください。"
+      : "送信機の電源を入れ、Bluetooth で接続するか、レシーバーを USB でつないでください。"
+    if (state_ === "check") return "動作を確かめていないレシーバーです。下の「試し押し」を始めて、送信機のリンクボタンを 1 回押してください。"
     if (state_ === "practice") return "試し押し中です。押しても選ぶだけで、キーは送信しません。"
     if (state_ === "uncalibrated") return "初めに調整が必要です。送信機のリンクボタンを 1 回押すと始まります。"
     if (status.dictation_only) return "送信機のリンクボタンを 1 回押して音声入力を開始、もう 1 回で終了します。"
@@ -65,14 +69,14 @@ Panel {
     status.state === "calibrating"
       ? { section: "調整", glyph: "󰜺", label: "調整をキャンセル", hint: "設定は変更されません", ask: "cancel" }
       : { section: "調整", glyph: "󰓾", label: status.delay === null ? "調整" : "再調整",
-          hint: status.dictation_only ? "調整不要（音声入力のみ）"
+          hint: status.link === "receiver" ? "調整不要（レシーバー）" : status.dictation_only ? "調整不要（音声入力のみ）"
             : status.delay === null ? "要調整。押すタイミングのずれを測る" : "調整済み。押すタイミングがずれるときにやり直す",
-          ask: "calibrate", off: !linked || status.dictation_only },
+          ask: "calibrate", off: !linked || status.dictation_only || status.link === "receiver" },
     { section: "うまく動かないとき",
       glyph: "󰑐", label: "再接続", hint: "ボタンが反応しないときに試す", ask: "reconnect" },
     { glyph: "󰆏", label: "診断情報をコピー", hint: "状態をまとめてクリップボードに入れる", run: "$HOME/.local/bin/dji-vibe-mic status | wl-copy" },
     { section: "設定",
-      glyph: "󰒓", label: "設定ファイルを開く", hint: "アクションの順序、1 拍の長さ、ショートカットを変える",
+      glyph: "󰒓", label: "設定ファイルを開く", hint: "接続方法、アクションの順序、1 拍の長さ、ショートカットを変える",
       run: "omarchy-launch-editor \"${XDG_CONFIG_HOME:-$HOME/.config}/dji-vibe-mic/config.toml\"" }
   ]
 

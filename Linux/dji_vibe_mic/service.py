@@ -1,4 +1,5 @@
 """常駐プログラムの本体。マイク、判定、画面、音声入力をつなぐ。"""
+import errno
 import json
 import queue
 import socket
@@ -6,11 +7,12 @@ import struct
 import subprocess
 import threading
 import time
+from dataclasses import replace
 
-from . import bluetooth, desktop
+from . import bluetooth, desktop, receiver
 from .audio import SOURCE, VirtualMic, level
 from .calibrate import Calibration
-from .gestures import DICTATE, SEND, UNDO, Interaction
+from .gestures import DICTATE, SEND, UNDO, Interaction, TimedInteraction
 from .radio import Discontinuity, Radio
 
 LABELS = {DICTATE: "音声入力", SEND: "送信", UNDO: "取り消し"}
@@ -79,17 +81,21 @@ class Shell:
 
 class Service:
     def __init__(self, config, screen, decoder=None, microphone=None,
-                 devices=bluetooth.paired, connect=bluetooth.connect):
+                 devices=bluetooth.paired, connect=bluetooth.connect,
+                 receivers=receiver.find, buttons=receiver.Buttons,
+                 source=receiver.audio_source, capture=receiver.Capture):
         self.config, self.screen = config, screen
         self.decoder, self.microphone = decoder, microphone or VirtualMic()
         self.devices, self.connect = devices, connect
+        self.receivers, self.buttons, self.source, self.capture = receivers, buttons, source, capture
+        self.via, self.checked, self.switch_at, self.radio_failed = None, True, 0.0, -60.0
         self.orders, self.jobs = queue.Queue(), queue.Queue()
         self.done = threading.Event()
         self.running = self.menu = False
         self.practicing = self.practice_listening = False
         self.practice_until = self.reload_at = 0.0
         self.connected = False
-        self.known, self.pinned, self.rejected = [], None, None
+        self.known, self.pinned, self.rejected, self.usb = [], None, None, []
         self.link, self.last = "未接続", "未実行"
         self.name = ""
         self.reconnects = self.gaps = self.withheld = 0
@@ -107,7 +113,8 @@ class Service:
         return self.config.dictation_only
 
     def needs_calibration(self):
-        return self.connected and not self.single and not self.config.calibrated
+        return (self.connected and self.via == "bluetooth" and not self.single
+                and not self.config.calibrated)
 
     def dictation(self):
         if self.running or self.test:
@@ -153,11 +160,15 @@ class Service:
             self.last = f"試し押し: {LABELS.get(action, '終了')}"
             self.message(f"試し押し: {text}", 1500, icon=DICTATE if action == "stop" else action)
             return
-        if action == DICTATE and not (self.decoder and self.microphone.ready):
+        if action == DICTATE and not self.audio_ready():
             self.withhold(action, "音声準備中")
             return
         self.running = True
         self.jobs.put((action, focus, now()))
+
+    def audio_ready(self):
+        """Bluetooth では復号が要る。レシーバーの音声はそのまま使える。"""
+        return self.microphone.ready and (self.via == "receiver" or self.decoder is not None)
 
     def withhold(self, action, reason):
         self.withheld += 1
@@ -220,6 +231,13 @@ class Service:
                 order["reply"].put(result)
         if self.practicing and time.monotonic() > self.practice_until:
             self._practice(False)
+        if self.connected and time.monotonic() >= self.switch_at:
+            # 優先する接続方法が使えるようになったら、そちらへ移る。
+            self.switch_at = time.monotonic() + 3
+            self.usb = self.receivers()
+            radio = (time.monotonic() - self.radio_failed > 60
+                     and any(up and address != self.rejected for address, _, up, _ in self.known))
+            again = again or self.choose(radio, bool(self.usb)) != self.via
         return again
 
     def _reload(self):
@@ -257,6 +275,8 @@ class Service:
                 raise ValueError("音声入力のみでは調整不要です")
             if not self.connected:
                 raise ValueError("先に送信機を接続してください")
+            if self.via == "receiver":
+                raise ValueError("レシーバーでは調整不要です")
             self._practice(False)
             self.interaction.reset()
             self.calibration = Calibration(self, config.timing, now, LABELS)
@@ -286,13 +306,17 @@ class Service:
         self.message("試し押しを開始しました。キーは送信しません" if on else "試し押しを完了しました", 1800)
 
     def _rebuild(self):
-        self.interaction = Interaction(self, self.config.timing, now)
+        timing = self.config.timing
+        if self.via == "receiver":
+            self.interaction = TimedInteraction(self, replace(timing, delay=0, radio=False), now)
+        else:
+            self.interaction = Interaction(self, timing, now)
 
     def run_test(self):
         """実際に録音を始め、音声入力が仮想マイクを読み、音が届くかを確かめる。文字は入力しない。"""
         if desktop.dictation_state() != "idle" or self.running or self.test or self.calibration:
             return {"error": "音声入力か調整が終わってから試してください"}
-        if not self.connected or not self.microphone.ready or not self.decoder:
+        if not self.connected or not self.audio_ready():
             return {"error": "マイクか音声準備中"}
         self.test = result = {"started": False, "reading": False, "signal": False}
         self.last = "テスト中です。マイクに話しかけてください"
@@ -342,9 +366,11 @@ class Service:
             return "waiting", self.link
         if self.practicing:
             return "practice", "試し押し中"
+        if not self.checked:
+            return "check", "リンクボタンを試す"
         if self.needs_calibration():
             return "uncalibrated", "要調整"
-        return "ready", "接続済み"
+        return "ready", "レシーバー接続済み" if self.via == "receiver" else "Bluetooth 接続済み"
 
     def status(self):
         config = self.config
@@ -353,7 +379,8 @@ class Service:
         return {
             "state": key, "text": text, "device": self.name if self.connected else "",
             "battery": battery if self.connected else None,
-            "microphone": self.microphone.ready and self.decoder is not None,
+            "microphone": self.audio_ready(), "link": self.via or "",
+            "connection": config.connection,
             "reading": self.microphone.reading,
             "level": level(self.recent) if self.microphone.reading else 0,
             "delay": config.delay, "practicing": self.practicing, "paused": config.paused,
@@ -364,6 +391,7 @@ class Service:
             "dictation": desktop.BACKENDS.get(desktop.backend(), ""),
             "order": list(config.order), "keys": dict(config.keys),
             "devices": [[address, name] for address, name, _, _ in self.known],
+            "receivers": [name for _, name, _ in self.usb],
         }
 
     # --- 受信 ------------------------------------------------------------------
@@ -465,14 +493,17 @@ class Service:
                 attempt = 0
                 continue
             sock = address = None
+            radio = False
             try:
                 address = self.find()
-                if not address:
-                    self.link = ("未接続" if bluetooth.powered()
-                                 else "Bluetooth がオフです。オンにすると自動的に再接続します")
-                    attempt = min(attempt, 3)
-                elif address != self.rejected:
+                self.usb = self.receivers()
+                radio = bool(address) and address != self.rejected
+                choice = self.choose(radio, bool(self.usb))
+                if choice == "bluetooth":
                     sock = self.connect(address)
+                elif not choice:
+                    self.link = self.missing()
+                    attempt = min(attempt, 3)
             except bluetooth.Unsupported as error:
                 self.link, self.rejected = str(error), address
             except (OSError, subprocess.SubprocessError) as error:
@@ -480,6 +511,11 @@ class Service:
             if sock:
                 attempt, silent_connections = self._session(
                     sock, address, attempt, silent_connections)
+            elif self.usb and self.choose(False, True):
+                if radio:
+                    self.radio_failed = time.monotonic()
+                # Bluetooth につなげなかったときも、レシーバーがあればそちらを使う。
+                attempt = self._receiver_session(attempt)
             if self.link != reported:
                 log(self.link)
                 reported = self.link
@@ -487,8 +523,97 @@ class Service:
                 self.wait(BACKOFF[min(attempt, len(BACKOFF) - 1)])
                 attempt += 1
 
+    def choose(self, radio, usb):
+        """使う接続方法。元アプリの Preference.select と同じ。"""
+        preference = self.config.connection
+        if preference in ("receiver_first", "receiver") and usb:
+            return "receiver"
+        if preference != "receiver" and radio:
+            return "bluetooth"
+        return "receiver" if preference != "bluetooth" and usb else None
+
+    def missing(self):
+        if self.config.connection == "receiver":
+            return "レシーバー未接続"
+        return "未接続" if bluetooth.powered() else "Bluetooth がオフです。オンにすると自動的に再接続します"
+
+    def _receiver_session(self, attempt):
+        """レシーバーが外れるか、接続方法が変わるまで続ける。"""
+        if len(self.usb) > 1:
+            self.link = "複数のレシーバー: USB レシーバーは 1 台だけ接続してください"
+            return attempt
+        path, name, confirmed = self.usb[0]
+        try:
+            buttons = self.buttons(path)
+        except PermissionError:
+            self.link = "レシーバーのボタンを読む権限がありません。install.sh をもう一度実行してください"
+            return attempt
+        except OSError as error:
+            self.link = ("レシーバー使用中" if error.errno == errno.EBUSY
+                         else f"レシーバーに接続できません: {error}")
+            return attempt
+        self.config.address, self.via, self.name = None, "receiver", name
+        self.connected, self.received, self.checked = True, False, confirmed
+        self.switch_at = time.monotonic() + 3
+        self._rebuild()
+        self.microphone.ensure()
+        log(f"接続しました: {name}")
+        began, reason, capture, look_at = time.monotonic(), None, None, 0.0
+        try:
+            while not self.done.is_set() and not self.obey():
+                busy = capture or self.interaction.clicks.deadline is not None
+                for pressed, at in buttons.read(0.01 if busy else 0.1):
+                    self.received = True
+                    self.edge(pressed, at)
+                self.interaction.tick()
+                # 音声は、誰かが録音している間だけレシーバーから読む。
+                if self.microphone.ready and self.microphone.wanted():
+                    if not capture and time.monotonic() >= look_at:
+                        look_at = time.monotonic() + 2
+                        source = self.source()
+                        capture = self.capture(source) if source else None
+                    if capture:
+                        try:
+                            pcm = capture.read()
+                        except OSError:
+                            capture.close()
+                            capture = None
+                            self.microphone.failures += 1
+                        else:
+                            self.recent = pcm[-960:] or self.recent
+                            self.microphone.write(pcm)
+                elif capture:
+                    capture.close()
+                    capture, self.recent = None, b""
+        except (OSError, subprocess.SubprocessError) as error:
+            reason = "レシーバー未接続" if getattr(error, "errno", None) == errno.ENODEV else f"通信エラー: {error}"
+        finally:
+            if capture:
+                capture.close()
+            buttons.close()
+        self.interrupt()
+        self.connected, self.via, self.checked = False, None, True
+        self.recent = b""
+        self._rebuild()
+        self.link = reason or "再接続中…"
+        if reason:
+            self.reconnects += 1
+        return 0 if time.monotonic() - began > 30 else attempt
+
+    def edge(self, pressed, at):
+        """レシーバーのボタンが押された、離された。"""
+        if self.calibration:
+            return
+        if not self.checked:
+            # 動作を確かめていない機種は、試し押しで本物のボタンを 1 回押すまで使わない。
+            if not self.practicing:
+                return
+            self.checked = self.checked or not pressed
+        self.interaction.receive(pressed, at)
+
     def _session(self, sock, address, attempt, silent_connections):
         self.config.address = self.pinned = address
+        self.via, self.checked = "bluetooth", True
         name = next(n for a, n, _, _ in self.known if a == address)
         self.name = bluetooth.model(name) or "DJI Mic"
         self.connected, self.received = True, False
@@ -502,7 +627,7 @@ class Service:
             except OSError as error:
                 reason = f"通信エラー: {error}"
         self.interrupt()
-        self.connected = False
+        self.connected, self.via = False, None
         self.recent = b""
         self.link = reason or "再接続中…"
         if reason:
@@ -541,7 +666,8 @@ class Service:
                     self.known = self.devices()
                     self.warning = (
                         "マイクが通常の音声機器としても使われています。ボタンが途切れることがあります"
-                        if self.config.address and desktop.card_visible(self.config.address) else "")
+                        if self.via == "bluetooth" and self.config.address
+                        and desktop.card_visible(self.config.address) else "")
             except (OSError, subprocess.SubprocessError) as error:
                 log(f"状態を確認できません: {error}")
 

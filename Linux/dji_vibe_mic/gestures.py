@@ -22,10 +22,11 @@ class Timing:
     pace: str = "normal"
     order: tuple = ACTIONS
     delay: int = DEFAULT_DELAY
+    radio: bool = True  # Bluetooth は報告が遅れるので、1 つを長く光らせる。レシーバーでは False
 
     @property
     def slot(self):
-        return PACES[self.pace][1] + 350
+        return PACES[self.pace][1] + (350 if self.radio else 0)
 
     @property
     def quiet(self):
@@ -253,6 +254,9 @@ class Interaction:
             if clicks.selection:
                 self.host.select(clicks.selection)
 
+    def tick(self):
+        """Bluetooth では、時間ではなく届いた報告だけで決める。"""
+
     def _finish(self, action):
         direct, focus = self.direct, self.focus
         valid = self.host.dictation() == (direct or "idle")
@@ -265,3 +269,72 @@ class Interaction:
         self.start = self.focus = None
         self.direct = None
         self.host.perform("stop" if direct == "recording" else action, focus)
+
+
+class TimedInteraction(Interaction):
+    """レシーバー経由の操作。Interaction.swift の usb と timedEdge の移植。
+
+    押した、離したという変化だけが時刻つきで届くので、締め切りは時計で待つ。
+    報告の遅れがないため、調整は要らない。
+    """
+
+    def reset(self):
+        self.clicks = Clicks(self.timing)
+        self.quiet_until = self.now() + self.timing.quiet
+        self.start = self.focus = None
+        self.direct = None
+        self._hide()
+
+    def _cancel(self):
+        pending = self.clicks.deadline is not None
+        self.reset()
+        if not pending:
+            self.quiet_until = 0
+
+    def receive(self, signal, arrived):
+        """signal は押されているかどうか、arrived はその変化が起きた時刻。"""
+        pressed = bool(signal)
+        if arrived <= self.quiet_until:
+            if pressed:
+                self.reset()
+            return
+        if abs(self.now() - arrived) >= STALE:
+            self.reset()
+            return
+        clicks = self.clicks
+        first = clicks.deadline is None
+        if pressed and clicks.start is not None:
+            elapsed = arrived - clicks.start
+            if (self.direct or not self.host.selector_visible() or self.host.dictation() != "idle"
+                    or self.timing.confirmed(elapsed) != self.timing.confirmed(self.now() - clicks.start)):
+                self.reset()
+                return
+        if first:
+            self.direct = None
+            if pressed and not clicks.blocked(arrived):
+                state = self.host.dictation()
+                if state not in ("idle", "recording"):
+                    self.reset()
+                    return
+                self.direct = state if state == "recording" or self.host.single else None
+                self.focus = None if self.direct else self.host.focus()
+        clicks.update(pressed, arrived, self.direct is not None)
+        if clicks.start is None:
+            self._hide()
+        elif not clicks.direct:
+            if not self.shown:
+                self.shown = True
+                self.host.show(clicks.start, self.timing)
+            if clicks.selection:
+                self.host.select(clicks.selection)
+
+    def tick(self):
+        """締め切りを過ぎていたら、選んだ操作を実行するか、何もせずに閉じる。"""
+        deadline = self.clicks.deadline
+        if deadline is None or self.now() < deadline + 18:
+            return
+        action = self.clicks.resolve(self.now())
+        if action:
+            self._finish(action)
+        else:
+            self._cancel()

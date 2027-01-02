@@ -11,6 +11,7 @@ launcher="$HOME/.local/bin/dji-vibe-mic"
 plugin="$config/omarchy/plugins/nktn.dji-vibe-mic"
 menu="$config/omarchy/extensions/omarchy-menu.jsonc"
 bluetooth="$config/wireplumber/wireplumber.conf.d/51-dji-vibe-mic.conf"
+udev="/etc/udev/rules.d/70-dji-vibe-mic.rules"
 
 reload() {
   systemctl --user daemon-reload
@@ -60,6 +61,10 @@ if [[ ${1:-} == "remove" ]]; then
     printf '%s\n' "$current" >"$menu"
   fi
   rmdir "$app" 2>/dev/null || true
+  if [[ -f $udev ]]; then
+    echo "USB レシーバー用の設定を消します。"
+    sudo rm -f "$udev" && sudo udevadm control --reload || true
+  fi
   reload
   echo "削除しました。設定 ($config/dji-vibe-mic) と調整 (~/.local/state/dji-vibe-mic) は残しています。"
   exit
@@ -119,6 +124,18 @@ monitor.bluez.rules = [
   }
 ]
 CONF
+
+# USB レシーバーのボタンは音量キーとして届く。ログイン中の人が読めるようにする。
+rule='SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="2ca3", TAG+="uaccess"'
+if [[ $(cat "$udev" 2>/dev/null) != "$rule" ]]; then
+  echo "USB レシーバーのボタンを読めるようにします (管理者の権限が必要です)。"
+  if echo "$rule" | sudo tee "$udev" >/dev/null; then
+    sudo udevadm control --reload
+    sudo udevadm trigger --subsystem-match=input || true
+  else
+    echo "設定できませんでした。Bluetooth での接続には影響しません。"
+  fi
+fi
 
 reload
 systemctl --user enable dji-vibe-mic.service

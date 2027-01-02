@@ -2,7 +2,7 @@
 
 run                常駐する（通常は systemd が起動する）
 status             状態を表示する
-devices            接続できるマイクとアドレスを表示する
+devices            接続できるマイクとアドレス、レシーバーを表示する
 pause / resume / toggle-pause   待ち受けを一時停止、開始、切り替える
 practice           試し押しを開始、完了する。キーは送らない
 calibrate / cancel / reset-calibration   調整、キャンセル、クリアする
@@ -22,6 +22,9 @@ COMMANDS = ("run", "status", "devices", "pause", "resume", "toggle-pause", "prac
             "calibrate", "cancel", "reset-calibration", "test", "reconnect")
 
 
+LINKS = {"bluetooth": "Bluetooth", "receiver": "レシーバー"}
+
+
 def describe(status):
     """診断にも使う文章。マイクの名前やアドレスは含めない。"""
     delay, battery = status["delay"], status["battery"]
@@ -30,7 +33,8 @@ def describe(status):
         f"マイク: {status['device'] or '未接続'}" + (f" / バッテリー {battery}%" if battery is not None else ""),
         f"仮想マイク: {'使用中' if status['reading'] else '未使用' if status['microphone'] else '利用不可'}",
         f"選択バー: {'使えます' if status['shell'] else 'Omarchy シェルにつながっていません'}",
-        f"調整: {'調整済み (' + str(delay) + ' ms)' if delay is not None else '要調整'}",
+        f"ボタンの接続先: {LINKS.get(status['link'], '未接続')}",
+        f"調整: {'調整不要' if status['link'] == 'receiver' else '調整済み (' + str(delay) + ' ms)' if delay is not None else '要調整'}",
         f"直近の確定操作: {status['last']}",
         f"中止 {status['withheld']} / 再接続回数 {status['reconnects']} / ボタン信号の途切れ {status['gaps']}"
         f" / 音声エラー {status['audio_errors']}",
@@ -89,7 +93,8 @@ def main():
     if options.command == "status":
         print(describe(reply))
     if options.command == "devices":
-        print("\n".join("  ".join(d) for d in reply["devices"]) or "DJI のマイクが見つかりません")
+        found = ["  ".join(d) for d in reply["devices"]] + [f"USB  {name}" for name in reply["receivers"]]
+        print("\n".join(found) or "DJI のマイクもレシーバーも見つかりません")
     return None
 
 

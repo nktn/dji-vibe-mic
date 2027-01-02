@@ -14,7 +14,7 @@ import fixtures
 from fixtures import packets, report, reports
 
 import dji_probe
-from dji_vibe_mic import bluetooth, desktop
+from dji_vibe_mic import bluetooth, desktop, receiver
 from dji_vibe_mic.audio import Decoder, VirtualMic, gain_table
 from dji_vibe_mic.calibrate import Calibration
 from dji_vibe_mic.config import Config, validate
@@ -369,6 +369,40 @@ class RestTest(unittest.TestCase):
         with mock.patch.object(desktop, "backend", lambda: "superwhisper"):
             self.assertIn("対応していません", desktop.backend_problem())
             self.assertRaises(OSError, desktop.dictation, "start")
+
+    def test_receiver(self):
+        """レシーバーを見分け、2 つの音量キーを 1 つのボタンとして読む。"""
+        with tempfile.TemporaryDirectory() as folder:
+            def device(event, vendor, product, name, keys, bus="0003"):
+                base = Path(folder) / event / "device"
+                (base / "id").mkdir(parents=True)
+                (base / "capabilities").mkdir()
+                for file, text in (("id/vendor", vendor), ("id/product", product), ("id/bustype", bus),
+                                   ("name", name), ("capabilities/key", keys)):
+                    (base / file).write_text(text + "\n")
+            volume = "3 0 0 0 c000000000000 0"
+            device("event3", "2ca3", "4011", "DJI Mic Mini Consumer Control", volume)
+            device("event4", "2ca3", "4011", "DJI Mic Mini", "0")               # 音量キーがない
+            device("event5", "046d", "4011", "Other", volume)                    # 別の会社
+            device("event6", "2ca3", "9999", "DJI Mic Series Mobile Receiver", volume)
+            device("event7", "2ca3", "9999", "DJI Something", volume)            # 知らない製品
+            self.assertEqual(receiver.find(Path(folder)), [
+                ("/dev/input/event3", "DJI Mic Mini レシーバー", True),
+                ("/dev/input/event6", "DJI Mic Series Mobile Receiver", False)])
+        read, write = os.pipe()
+        buttons = receiver.Buttons.__new__(receiver.Buttons)
+        buttons.fd, buttons.active, buttons.rest = read, set(), b""
+        event = lambda ms, code, value, kind=1: receiver.EVENT.pack(ms // 1000, ms % 1000 * 1000, kind, code, value)
+        data = (event(1000, 115, 1) + event(1000, 0, 0, 0) + event(1010, 114, 1) + event(1050, 115, 0)
+                + event(1080, 114, 0) + event(1090, 30, 1) + event(1200, 114, 1))
+        os.write(write, data[:100])
+        self.assertEqual(buttons.read(0), [(True, 1000)])
+        os.write(write, data[100:])
+        self.assertEqual(buttons.read(0), [(False, 1080), (True, 1200)])
+        self.assertEqual(buttons.read(0), [])
+        os.close(write)
+        self.assertRaises(OSError, buttons.read, 0)
+        os.close(read)
 
     def test_keys(self):
         keys = {"send": "Return", "undo": "ctrl+z", "undo_terminal": "ctrl+underscore"}

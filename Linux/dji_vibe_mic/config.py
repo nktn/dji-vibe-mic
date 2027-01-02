@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import tomllib
 import uuid
 from pathlib import Path
@@ -14,9 +15,11 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "dji-vibe
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "dji-vibe-mic/state.json"
 DEFAULTS = {
     "dictation_only": False, "order": list(ACTIONS), "pace": "normal",
-    "gain_db": 6, "transmitter": "",
+    "gain_db": 6, "transmitter": "", "connection": "bluetooth_first",
     "keys": {"send": "Return", "undo": "ctrl+z", "undo_terminal": "ctrl+underscore"},
 }
+CONNECTIONS = ("bluetooth_first", "receiver_first", "bluetooth", "receiver")
+STORING = threading.RLock()
 MODIFIERS = ("shift", "ctrl", "alt", "logo", "altgr")
 
 
@@ -44,6 +47,8 @@ def validate(data):
         raise ValueError(f"order には {', '.join(ACTIONS)} を 1 つずつ書いてください")
     if type(values["gain_db"]) not in (int, float) or not -30 <= values["gain_db"] <= 20:
         raise ValueError("gain_db は -30 から 20 の数にしてください")
+    if values["connection"] not in CONNECTIONS:
+        raise ValueError(f"connection は {', '.join(CONNECTIONS)} のどれかにしてください")
     if values["transmitter"] and not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", str(values["transmitter"])):
         raise ValueError("transmitter は AA:BB:CC:DD:EE:FF の形にしてください")
     keys = values["keys"]
@@ -70,6 +75,10 @@ pace = "normal"
 
 # マイクの音量を上げる量 (dB)。大きい音は割れないよう抑えます。
 gain_db = 6
+
+# 接続方法。bluetooth_first (Bluetooth 優先)、receiver_first (レシーバー優先)、
+# bluetooth (Bluetooth のみ)、receiver (レシーバーのみ)。レシーバーは USB でつなぎます。
+connection = "bluetooth_first"
 
 # 使う送信機のアドレス。空なら自動選択。dji-vibe-mic devices で調べられます。
 transmitter = ""
@@ -133,17 +142,20 @@ class Config:
             return {}
 
     def _store(self, changes):
-        saved = {k: v for k, v in (self._saved() | changes).items() if v is not None}
-        self.state.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.state.with_suffix(".tmp")
-        temporary.write_text(json.dumps(saved) + "\n")
-        temporary.replace(self.state)
+        # 受信のスレッドと操作のスレッドが同時に書くことがある。
+        with STORING:
+            saved = {k: v for k, v in (self._saved() | changes).items() if v is not None}
+            self.state.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.state.with_suffix(".tmp")
+            temporary.write_text(json.dumps(saved) + "\n")
+            temporary.replace(self.state)
 
     def _profile(self):
-        salt = self._saved().get("salt")
-        if not salt:
-            salt = uuid.uuid4().hex
-            self._store({"salt": salt})
+        with STORING:
+            salt = self._saved().get("salt")
+            if not salt:
+                salt = uuid.uuid4().hex
+                self._store({"salt": salt})
         digest = hashlib.sha256((salt + (self.address or "")).encode()).hexdigest()[:24]
         return f"delay.{self.pace}.{digest}"
 
